@@ -1,19 +1,7 @@
-use crate::{
-    appearance::Palette,
-    window_chrome::{SHELL_INSET, SHELL_RADIUS},
-};
+use crate::{appearance::Palette, window_chrome::SHELL_RADIUS};
 use gpui::{Bounds, Pixels, RenderImage, Rgba, Window, canvas, point, prelude::*, px, rgba, size};
 use image::{Frame, RgbaImage};
 use std::sync::Arc;
-
-/// Which material paints the window frame around the shell surface.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Surround {
-    /// Accent-tinted frame used by the local shell's tab sidebar.
-    Accent,
-    /// Unmixed theme surface with half the transparency for Herdr's sidebar.
-    Theme,
-}
 
 #[derive(Default)]
 pub struct CornerCache {
@@ -64,16 +52,13 @@ pub fn background(
     palette: Palette,
     shell_left: f32,
     zen: bool,
-    surround: Surround,
     window: &mut Window,
 ) -> impl IntoElement {
     let color = |rgb: u32, alpha: f32| rgba((rgb << 8) | (alpha * 255.0).round() as u32);
-    let outer = match surround {
-        Surround::Accent => color(palette.outer_color(), palette.outer_alpha()),
-        Surround::Theme => color(palette.shell, palette.herdr_sidebar().outer_alpha()),
-    };
-    let shell = color(palette.terminal, palette.terminal_alpha());
-    let corners = if zen {
+    let outer = color(palette.shell, palette.alpha);
+    let shell = color(palette.terminal_material_color(), palette.terminal_alpha());
+    let inset = palette.shell_inset();
+    let corners = if zen || !palette.inset {
         Vec::new()
     } else {
         cache.images(outer, shell, window)
@@ -85,13 +70,26 @@ pub fn background(
                 window.paint_quad(gpui::fill(bounds, shell));
                 return;
             }
-            let surface = Bounds::new(
-                bounds.origin + point(px(shell_left), px(SHELL_INSET)),
-                size(
-                    bounds.size.width - px(shell_left + SHELL_INSET),
-                    bounds.size.height - px(SHELL_INSET * 2.0),
-                ),
-            );
+            let left = px(shell_left).min(bounds.size.width);
+            let margin = px(inset);
+            let width = (bounds.size.width - left - margin).max(px(0.));
+            let height = (bounds.size.height - margin * 2.).max(px(0.));
+            if corners.is_empty() || width < px(SHELL_RADIUS * 2.) || height < px(SHELL_RADIUS * 2.)
+            {
+                window.paint_quad(gpui::fill(
+                    Bounds::new(bounds.origin, size(left, bounds.size.height)),
+                    outer,
+                ));
+                window.paint_quad(gpui::fill(
+                    Bounds::new(
+                        bounds.origin + point(left, px(0.)),
+                        size(bounds.size.width - left, bounds.size.height),
+                    ),
+                    shell,
+                ));
+                return;
+            }
+            let surface = Bounds::new(bounds.origin + point(left, margin), size(width, height));
             paint(bounds, surface, outer, shell, &corners, window);
         },
     )

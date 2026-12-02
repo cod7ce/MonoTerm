@@ -5,7 +5,7 @@ use crate::{
     appearance::Palette,
     herdr_connection::TabTarget,
     ui,
-    window_chrome::{self, SHELL_INSET, TOOLBAR_CENTER, TOOLBAR_HEIGHT},
+    window_chrome::{self, TOOLBAR_CENTER, TOOLBAR_HEIGHT},
 };
 use gpui::{
     Context, Div, MouseButton, ScrollHandle, SharedString, Window, div, prelude::*, px, rgb, rgba,
@@ -143,7 +143,7 @@ impl HerdrWindow {
                     Some(&workspace.workspace_id) == snapshot.focused_workspace_id.as_ref()
                 })
             });
-        let offset = px(TOOLBAR_CENTER - (SHELL_INSET + TOOLBAR_HEIGHT / 2.0));
+        let offset = px(TOOLBAR_CENTER - (p.shell_inset() + TOOLBAR_HEIGHT / 2.0));
         let mut tabs = div()
             .id("herdr-tab-strip")
             .relative()
@@ -345,7 +345,7 @@ impl HerdrWindow {
         }
         window_chrome::toolbar()
             .child(
-                window_chrome::sidebar_toggle_slot(show_sidebar, width)
+                window_chrome::sidebar_toggle_slot(show_sidebar, width, p.shell_inset())
                     .when(!show_sidebar, |slot| slot.w(px(128.0)))
                     .child(
                         ui::icon_toggle(

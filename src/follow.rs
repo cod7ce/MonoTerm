@@ -19,6 +19,7 @@ pub enum ExitPolicy {
 pub struct FollowSettings {
     pub enabled: bool,
     pub open_herdr_window: bool,
+    pub show_herdr_info: bool,
     // Applies only to local companion tabs, never to Herdr's terminals.
     pub exit_policy: ExitPolicy,
     pub socket_path: Option<String>,
@@ -29,6 +30,7 @@ impl Default for FollowSettings {
         Self {
             enabled: false,
             open_herdr_window: true,
+            show_herdr_info: true,
             exit_policy: ExitPolicy::CloseUnused,
             socket_path: None,
         }
@@ -215,8 +217,11 @@ impl Controller {
         }
     }
 
-    pub fn tab_icon(&self, tab: &Tab) -> Option<&'static str> {
+    pub fn tab_icon(&self, tab: &Tab, show_herdr_info: bool) -> Option<&'static str> {
         tab.appearance.icon.map(TabIcon::name).or_else(|| {
+            if !show_herdr_info {
+                return None;
+            }
             self.companions
                 .values()
                 .find(|companion| companion.tab_id == tab.id)
@@ -448,30 +453,32 @@ mod tests {
         let mut controller = controller();
         let mut agent = target(10);
         let mut tab = Tab::new(1, 1);
-        assert_eq!(controller.tab_icon(&tab), None);
+        assert_eq!(controller.tab_icon(&tab, true), None);
         create(&mut controller, &agent, tab.id);
-        assert_eq!(controller.tab_icon(&tab), Some("agent-codex"));
+        assert_eq!(controller.tab_icon(&tab, true), Some("agent-codex"));
+        assert_eq!(controller.tab_icon(&tab, false), None);
         agent.agent = "claude".into();
         controller.evaluate(
             Some(&snapshot(std::slice::from_ref(&agent), Some(&agent))),
             false,
             &settings(),
         );
-        assert_eq!(controller.tab_icon(&tab), Some("agent-claude"));
+        assert_eq!(controller.tab_icon(&tab, true), Some("agent-claude"));
         agent.agent = "other".into();
         controller.evaluate(
             Some(&snapshot(std::slice::from_ref(&agent), Some(&agent))),
             false,
             &settings(),
         );
-        let fallback = controller.tab_icon(&tab);
+        let fallback = controller.tab_icon(&tab, true);
         assert!(
             TabIcon::ALL
                 .into_iter()
                 .any(|icon| Some(icon.name()) == fallback)
         );
         tab.appearance.icon = Some(TabIcon::Star);
-        assert_eq!(controller.tab_icon(&tab), Some("star"));
+        assert_eq!(controller.tab_icon(&tab, true), Some("star"));
+        assert_eq!(controller.tab_icon(&tab, false), Some("star"));
         agent.title = Some("Renamed space · Tab".into());
         let observed = snapshot(std::slice::from_ref(&agent), Some(&agent));
         controller.manual_tab_change(Some(tab.id), Some(2));
@@ -482,7 +489,7 @@ mod tests {
         );
         tab.appearance = Default::default();
         assert!(controller.register_created(&agent, tab.id));
-        assert_eq!(controller.tab_icon(&tab), fallback);
+        assert_eq!(controller.tab_icon(&tab, true), fallback);
         assert_eq!(
             controller.target_for_tab(tab.id).unwrap().title,
             agent.title
@@ -869,6 +876,7 @@ mod tests {
         assert!(settings.enabled);
         assert_eq!(settings.exit_policy, ExitPolicy::Keep);
         assert!(settings.open_herdr_window);
+        assert!(settings.show_herdr_info);
         assert_eq!(settings.socket_path(), "/tmp/herdr.sock");
         assert_eq!(
             serde_json::from_str::<FollowSettings>(&serde_json::to_string(&settings).unwrap())
@@ -885,19 +893,21 @@ mod tests {
         assert!(settings.enabled);
         assert_eq!(settings.exit_policy, ExitPolicy::CloseUnused);
         assert!(settings.open_herdr_window);
+        assert!(settings.show_herdr_info);
         assert_eq!(settings.socket_path, None);
     }
 
     #[test]
     fn window_preference_round_trips_without_disabling_companion_follow() {
         let settings: FollowSettings = serde_json::from_str(
-            r#"{"enabled":true,"open_herdr_window":false,"socket_path":"/tmp/herdr.sock"}"#,
+            r#"{"enabled":true,"open_herdr_window":false,"show_herdr_info":false,"socket_path":"/tmp/herdr.sock"}"#,
         )
         .unwrap();
         let restored: FollowSettings =
             serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
         assert_eq!(restored, settings);
         assert!(!restored.open_herdr_window);
+        assert!(!restored.show_herdr_info);
         let mut controller = controller();
         let target = target(10);
         let snapshot = snapshot(std::slice::from_ref(&target), Some(&target));

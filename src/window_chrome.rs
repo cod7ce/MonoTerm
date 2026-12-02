@@ -2,7 +2,14 @@
 use crate::{appearance::Palette, ui};
 use gpui::{Div, ElementId, Stateful, div, prelude::*, px, rgb, rgba};
 
-pub const SHELL_INSET: f32 = 5.0;
+impl Palette {
+    pub fn shell_inset(self) -> f32 {
+        if self.inset { 5.0 } else { 0.0 }
+    }
+    pub fn shell_radius(self) -> f32 {
+        if self.inset { SHELL_RADIUS } else { 0.0 }
+    }
+}
 pub const TOOLBAR_CENTER: f32 = 22.0;
 pub const TOOLBAR_HEIGHT: f32 = 34.0;
 pub const SHELL_RADIUS: f32 = 12.0;
@@ -36,10 +43,10 @@ pub fn toolbar() -> Div {
         .pr_2()
 }
 
-pub fn sidebar_toggle_slot(show_sidebar: bool, width: f32) -> Div {
+pub fn sidebar_toggle_slot(show_sidebar: bool, width: f32, inset: f32) -> Div {
     div()
         .relative()
-        .top(px(TOOLBAR_CENTER - (SHELL_INSET + TOOLBAR_HEIGHT / 2.0)))
+        .top(px(TOOLBAR_CENTER - (inset + TOOLBAR_HEIGHT / 2.0)))
         .w(px(if show_sidebar {
             width - SIDEBAR_HANDLE
         } else {

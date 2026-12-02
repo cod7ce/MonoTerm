@@ -61,6 +61,7 @@ cp "$ROOT/assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp "$ROOT/vendor/gpui-ghostty/vendor/ghostty/LICENSE" "$APP/Contents/Resources/licenses/ghostty/"
 cp "$ROOT/vendor/gpui-ghostty/LICENSE" "$APP/Contents/Resources/licenses/gpui-ghostty/"
 cp "$ROOT/vendor/zed/LICENSE-APACHE" "$APP/Contents/Resources/licenses/gpui/"
+cp "$ROOT/docs/licenses/monocode.txt" "$APP/Contents/Resources/licenses/"
 cp "$ROOT/vendor/herdr/LICENSE" "$ROOT/vendor/herdr/NOTICE" \
   "$ROOT/vendor/herdr/README.md" "$APP/Contents/Resources/licenses/herdr/"
 cp "$ROOT/vendor/herdr/herdr-protocol/LICENSE-APACHE" \

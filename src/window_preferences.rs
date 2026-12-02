@@ -1,4 +1,5 @@
 //! Window layout preferences; terminal sessions remain daemon- or process-owned.
+use gpui::{App, Bounds, DisplayId, Pixels, Size, Window, WindowBounds, WindowOptions, px};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fs, io, path::Path};
 
@@ -63,9 +64,84 @@ impl Default for HerdrPreferences {
     }
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub(crate) struct WindowFrame {
+    display: String,
+    bounds: Bounds<Pixels>,
+    fullscreen: bool,
+}
+
+impl WindowFrame {
+    pub fn capture(window: &Window, cx: &App) -> Option<Self> {
+        let bounds = window.window_bounds();
+        Some(Self {
+            bounds: bounds.get_bounds(),
+            fullscreen: matches!(bounds, WindowBounds::Fullscreen(_)),
+            display: window.display(cx)?.uuid().ok()?.to_string(),
+        })
+    }
+
+    fn fit(&self, visible: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
+        let mut b = self.bounds;
+        if b.size.width <= px(0.)
+            || b.size.height <= px(0.)
+            || visible.size.width <= px(0.)
+            || visible.size.height <= px(0.)
+        {
+            return None;
+        }
+        b.size = b.size.min(&visible.size);
+        b.origin.x = b
+            .origin
+            .x
+            .clamp(visible.left(), visible.right() - b.size.width);
+        b.origin.y = b
+            .origin
+            .y
+            .clamp(visible.top(), visible.bottom() - b.size.height);
+        Some(b)
+    }
+
+    pub fn options(
+        saved: Option<&Self>,
+        fallback_display: Option<DisplayId>,
+        initial: Size<Pixels>,
+        cx: &App,
+    ) -> WindowOptions {
+        let display = saved
+            .and_then(|frame| {
+                cx.displays().into_iter().find(|display| {
+                    display
+                        .uuid()
+                        .is_ok_and(|id| id.to_string() == frame.display)
+                })
+            })
+            .or_else(|| fallback_display.and_then(|id| cx.find_display(id)))
+            .or_else(|| cx.primary_display());
+        let display_id = display.as_ref().map(|d| d.id());
+        let restored = saved.and_then(|frame| {
+            let bounds = frame.fit(display.as_ref()?.visible_bounds())?;
+            Some(if frame.fullscreen {
+                WindowBounds::Fullscreen(bounds)
+            } else {
+                WindowBounds::Windowed(bounds)
+            })
+        });
+        WindowOptions {
+            display_id,
+            window_bounds: Some(restored.unwrap_or_else(|| {
+                WindowBounds::Windowed(Bounds::centered(display_id, initial, cx))
+            })),
+            ..Default::default()
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub(crate) struct WindowPreferences {
+    pub main_frame: Option<WindowFrame>,
+    pub herdr_frame: Option<WindowFrame>,
     pub main: MainPreferences,
     pub herdr: HerdrPreferences,
 }
@@ -148,6 +224,22 @@ impl WindowPreferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_frames_fit_the_available_display_and_allow_narrow_windows() {
+        use gpui::{point, size};
+        let visible = Bounds::new(point(px(0.), px(24.)), size(px(1024.), px(720.)));
+        let mut frame = WindowFrame {
+            display: "external".into(),
+            bounds: Bounds::new(point(px(1000.), px(-500.)), size(px(320.), px(1200.))),
+            fullscreen: false,
+        };
+        let fitted = frame.fit(visible).unwrap();
+        assert_eq!(fitted.origin, point(px(704.), px(24.)));
+        assert_eq!(fitted.size, size(px(320.), px(720.)));
+        frame.bounds.size.width = px(0.);
+        assert!(frame.fit(visible).is_none());
+    }
 
     #[test]
     fn older_preferences_fill_missing_fields_and_bound_geometry() {

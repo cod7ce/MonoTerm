@@ -147,12 +147,13 @@ pub fn reduced_motion() -> bool {
     false
 }
 
-pub fn apply_material(window: &mut gpui::Window, alpha: f32, radius: u32) -> Result<(), String> {
+pub fn apply_material(window: &mut gpui::Window, glass: bool) -> Result<(), String> {
     use gpui::WindowBackgroundAppearance;
-    window.set_background_appearance(if alpha < 1.0 {
+    const WORKSPACE_BLUR_RADIUS: u32 = 60;
+    window.set_background_appearance(if glass {
         WindowBackgroundAppearance::Transparent
     } else {
         WindowBackgroundAppearance::Opaque
     });
-    set_blur_radius(window, if alpha < 1.0 { radius } else { 0 })
+    set_blur_radius(window, if glass { WORKSPACE_BLUR_RADIUS } else { 0 })
 }

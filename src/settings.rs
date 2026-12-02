@@ -7,13 +7,13 @@ use crate::{
     appearance::{Appearance, Palette, Theme},
     locale::Language,
     ui::icon,
+    workspace_theme::WorkspaceTheme,
 };
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight, MouseButton, Pixels, Render,
-    ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, WindowControlArea,
-    actions, canvas, div, prelude::*, px, rgb, rgba, uniform_list,
+    App, Context, Entity, FocusHandle, Focusable, FontWeight, Render, ScrollStrategy, SharedString,
+    Subscription, UniformListScrollHandle, Window, WindowControlArea, actions, div, prelude::*, px,
+    rgb, rgba, uniform_list,
 };
-use std::collections::HashMap;
 
 actions!(settings, [CloseSettings, ApplyScrollback, ApplyDirectory]);
 
@@ -78,11 +78,12 @@ enum Change {
     Scrollback(usize),
     Language(Language),
     Theme(Theme),
-    Slider(Slider, f32),
-    Accent(u32),
-    PasteAccent,
-    ResetColors,
+    WorkspaceTheme(WorkspaceTheme),
+    Inset,
     Glass,
+    Accent(u32),
+    ThemeAccent,
+    PasteAccent,
     Sidebar,
     Zen,
     Font(f32),
@@ -92,45 +93,12 @@ enum Change {
     Defaults,
     Follow,
     AutoOpenHerdr,
+    ShowHerdrInfo,
     PasteSocket,
     DefaultSocket,
     OpenHerdr,
     ReconnectHerdr,
     ExitPolicy,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Slider {
-    Hue,
-    Saturation,
-    Lightness,
-    Transparency,
-    Blur,
-}
-
-impl Slider {
-    fn maximum(self) -> f32 {
-        match self {
-            Self::Hue => 360.0,
-            Self::Lightness => 30.0,
-            Self::Blur => 64.0,
-            _ => 100.0,
-        }
-    }
-
-    fn value(self, appearance: Appearance) -> f32 {
-        match self {
-            Self::Hue => appearance.hue,
-            Self::Saturation => appearance.saturation,
-            Self::Lightness => appearance.lightness,
-            Self::Transparency => 100.0 - appearance.opacity,
-            Self::Blur => appearance.blur_radius as f32,
-        }
-    }
-
-    fn enabled(self, dark: bool) -> bool {
-        dark || matches!(self, Self::Hue | Self::Saturation)
-    }
 }
 
 pub(crate) struct SettingsWindow {
@@ -139,9 +107,7 @@ pub(crate) struct SettingsWindow {
     snapshot: SettingsSnapshot,
     category: Category,
     focus_handle: FocusHandle,
-    slider_bounds: HashMap<Slider, Bounds<Pixels>>,
-    dragging: Option<Slider>,
-    applied_material: Option<(f32, u32)>,
+    applied_material: Option<bool>,
     material_error: Option<String>,
     local_feedback: Option<String>,
     font_search: Entity<TextInput>,
@@ -231,8 +197,6 @@ impl SettingsWindow {
             _updater_observation: updater_observation,
             category: Category::Appearance,
             focus_handle: cx.focus_handle(),
-            slider_bounds: HashMap::new(),
-            dragging: None,
             applied_material: None,
             material_error: None,
             local_feedback: None,
@@ -345,6 +309,12 @@ impl SettingsWindow {
                         root.toggle_follow(terminal_window, cx);
                         return;
                     }
+                    Change::ShowHerdrInfo => {
+                        root.follow_settings.show_herdr_info =
+                            !root.follow_settings.show_herdr_info;
+                        root.save_follow(cx);
+                        return;
+                    }
                     Change::AutoOpenHerdr => {
                         root.follow_settings.open_herdr_window =
                             !root.follow_settings.open_herdr_window;
@@ -405,30 +375,21 @@ impl SettingsWindow {
                         return;
                     }
                     Change::Theme(theme) => root.appearance.theme = theme,
-                    Change::Slider(slider, value) if slider.enabled(root.palette.dark) => {
-                        match slider {
-                            Slider::Hue => root.appearance.hue = value,
-                            Slider::Saturation => root.appearance.saturation = value,
-                            Slider::Lightness => root.appearance.lightness = value,
-                            Slider::Transparency => root.appearance.opacity = 100.0 - value,
-                            Slider::Blur => root.appearance.blur_radius = value.round() as u32,
+                    Change::WorkspaceTheme(theme) => root.appearance.workspace_theme = theme,
+                    Change::Inset => root.appearance.inset = !root.appearance.inset,
+                    Change::Glass if root.palette.dark => {
+                        root.appearance.glass = !root.appearance.glass
+                    }
+                    Change::Accent(color) => root.appearance.accent = Some(color),
+                    Change::ThemeAccent => root.appearance.accent = None,
+                    Change::Defaults => {
+                        root.appearance = Appearance {
+                            inset: root.appearance.inset,
+                            ..Appearance::default()
                         }
                     }
-                    Change::Accent(color) => root.appearance.accent = color,
-                    Change::ResetColors => {
-                        let defaults = Appearance::default();
-                        root.appearance.hue = defaults.hue;
-                        root.appearance.saturation = defaults.saturation;
-                        root.appearance.lightness = defaults.lightness;
-                        root.appearance.accent = defaults.accent;
-                    }
-                    Change::Glass if root.palette.dark => {
-                        root.appearance.main_glass = !root.appearance.main_glass;
-                    }
-                    Change::Defaults => root.appearance = Appearance::default(),
                     _ => return,
                 }
-                root.appearance.clamp();
                 root.apply_appearance(terminal_window, cx, true);
             };
             let source: Option<gpui::AnyWindowHandle> = {
@@ -654,6 +615,15 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let p = self.snapshot.palette;
+        let selected = match &change {
+            Change::WorkspaceTheme(theme) => self.snapshot.appearance.workspace_theme == *theme,
+            Change::ThemeAccent => self.snapshot.appearance.accent.is_none(),
+            _ => false,
+        };
+        let swatch = match &change {
+            Change::WorkspaceTheme(theme) => Some(theme.colors(p.dark).accent),
+            _ => None,
+        };
         crate::ui::keyboard_control(div().id(id), p)
             .h(px(30.0))
             .px(px(12.0))
@@ -663,157 +633,20 @@ impl SettingsWindow {
             .justify_center()
             .rounded(px(6.0))
             .border_1()
-            .border_color(rgb(p.border))
+            .border_color(rgb(if selected { p.accent } else { p.border }))
+            .when(selected, |button| {
+                button.bg(rgba(p.control_selected(false)))
+            })
+            .gap(px(5.0))
+            .when_some(swatch, |button, color| {
+                button.child(div().size(px(9.0)).rounded_full().bg(rgb(color)))
+            })
             .text_size(px(12.0))
             .cursor_pointer()
             .hover(move |style| style.bg(rgba(p.control_hover())))
             .active(move |style| style.bg(rgba(p.control_pressed())))
             .on_click(cx.listener(move |settings, _, _, cx| settings.change(change.clone(), cx)))
             .child(self.t(label))
-    }
-
-    fn set_slider(&mut self, slider: Slider, x: Pixels, cx: &mut Context<Self>) {
-        if !slider.enabled(self.snapshot.palette.dark) {
-            return;
-        }
-        if let Some(bounds) = self.slider_bounds.get(&slider) {
-            let fraction = f32::from(x - bounds.origin.x) / f32::from(bounds.size.width).max(1.0);
-            let value = (fraction.clamp(0.0, 1.0) * slider.maximum()).round();
-            if value != slider.value(self.snapshot.appearance) {
-                self.change(Change::Slider(slider, value), cx);
-            }
-        }
-    }
-
-    fn slider(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        slider: Slider,
-        unit: &'static str,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        let p = self.snapshot.palette;
-        let value = slider.value(self.snapshot.appearance);
-        let enabled = slider.enabled(p.dark);
-        let root = cx.entity().downgrade();
-        let fraction = value / slider.maximum();
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .when(!enabled, |element| element.opacity(0.4))
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .gap(px(4.0))
-                    .text_size(px(11.0))
-                    .child(div().text_color(rgb(p.muted)).child(self.t(label)))
-                    .child(format!("{value:.0}{unit}")),
-            )
-            .child(
-                div()
-                    .id(id)
-                    .h(px(28.0))
-                    .px(px(7.0))
-                    .flex()
-                    .items_center()
-                    .rounded(px(6.0))
-                    .when(enabled, |element| {
-                        crate::ui::keyboard_control(element, p)
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(rgba(p.control_hover())))
-                            .active(move |style| style.bg(rgba(p.control_pressed())))
-                            .on_key_down(cx.listener(
-                                move |settings, event: &gpui::KeyDownEvent, _, cx| {
-                                    let stroke = &event.keystroke;
-                                    if stroke.modifiers.control
-                                        || stroke.modifiers.alt
-                                        || stroke.modifiers.platform
-                                    {
-                                        return;
-                                    }
-                                    let current = slider.value(settings.snapshot.appearance);
-                                    let step = if stroke.modifiers.shift { 10.0 } else { 1.0 };
-                                    let value = match stroke.key.as_str() {
-                                        "left" | "down" => current - step,
-                                        "right" | "up" => current + step,
-                                        "home" => 0.0,
-                                        "end" => slider.maximum(),
-                                        _ => return,
-                                    };
-                                    settings.change(
-                                        Change::Slider(slider, value.clamp(0.0, slider.maximum())),
-                                        cx,
-                                    );
-                                    cx.stop_propagation();
-                                },
-                            ))
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |settings, event: &gpui::MouseDownEvent, _, cx| {
-                            if enabled {
-                                settings.dragging = Some(slider);
-                                settings.set_slider(slider, event.position.x, cx);
-                            }
-                        }),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .w_full()
-                            .h(px(4.0))
-                            .rounded_full()
-                            .bg(rgba((p.accent << 8) | 40))
-                            .child(
-                                canvas(
-                                    move |bounds, _, cx| {
-                                        if let Err(error) = root.update(cx, |settings, _| {
-                                            settings.slider_bounds.insert(slider, bounds);
-                                        }) {
-                                            eprintln!("Settings slider layout: {error}");
-                                        }
-                                    },
-                                    |_, _, _, _| {},
-                                )
-                                .absolute()
-                                .size_full(),
-                            )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .h_full()
-                                    .w(gpui::relative(fraction))
-                                    .rounded_full()
-                                    .bg(rgb(p.accent)),
-                            )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left(gpui::relative(fraction))
-                                    .ml(px(-6.0))
-                                    .top(px(-4.0))
-                                    .size(px(12.0))
-                                    .rounded_full()
-                                    .border_1()
-                                    .border_color(rgb(p.accent))
-                                    .bg(rgb(p.text)),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .text_size(px(10.0))
-                    .text_color(rgb(p.subtle))
-                    .child("0")
-                    .child(format!("{:.0}", slider.maximum())),
-            )
     }
 
     fn theme_card(
@@ -975,7 +808,12 @@ impl SettingsWindow {
 
     fn appearance_page(&self, cx: &mut Context<Self>) -> gpui::Div {
         let p = self.snapshot.palette;
-        let mut accents = div().flex().items_center().gap(px(10.0));
+        let mut accents = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.0))
+            .child(self.text_button("theme-accent", "Theme default", Change::ThemeAccent, cx));
         for (name, color) in [
             ("Blue", 0x6aa9ef),
             ("Violet", 0x9b8afb),
@@ -994,7 +832,7 @@ impl SettingsWindow {
                     .flex_shrink_0()
                     .rounded_full()
                     .border_1()
-                    .border_color(rgb(if self.snapshot.appearance.accent == color {
+                    .border_color(rgb(if self.snapshot.appearance.accent == Some(color) {
                         p.text
                     } else {
                         p.panel
@@ -1008,7 +846,7 @@ impl SettingsWindow {
                     .on_click(cx.listener(move |settings, _, _, cx| {
                         settings.change(Change::Accent(color), cx)
                     }))
-                    .when(self.snapshot.appearance.accent == color, |element| {
+                    .when(self.snapshot.appearance.accent == Some(color), |element| {
                         element.child(icon("check").text_color(rgb(0x151515)))
                     }),
             );
@@ -1043,6 +881,7 @@ impl SettingsWindow {
                             .child(self.theme_card("Light", Theme::Light, cx)),
                     ),
             )
+            .child(self.workspace_theme_controls(cx))
             .child(
                 div()
                     .flex()
@@ -1052,48 +891,41 @@ impl SettingsWindow {
                     .child(
                         accents
                             .child(div().flex_1())
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(rgb(p.muted))
-                                    .child(format!("#{:06X}", self.snapshot.appearance.accent)),
-                            )
+                            .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(
+                                format!(
+                                    "#{:06X}",
+                                    self.snapshot.appearance.accent.unwrap_or(p.accent)
+                                ),
+                            ))
                             .child(self.text_button(
-                                "custom-accent",
+                                "paste-accent",
                                 "Paste hex",
                                 Change::PasteAccent,
                                 cx,
                             )),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(20.0))
-                    .child(self.slider("hue", "Surface hue", Slider::Hue, "°", cx))
-                    .child(self.slider("saturation", "Saturation", Slider::Saturation, "%", cx))
-                    .child(self.slider("lightness", "Dark lightness", Slider::Lightness, "%", cx)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .child(div().flex_1().child(self.description(
-                        "Accent tints the sidebar and surround, and highlights selected tabs and controls.",
-                    )))
-                    .child(self.text_button(
-                        "reset-colors",
-                        "Reset colors",
-                        Change::ResetColors,
+    }
+
+    fn workspace_theme_controls(&self, cx: &mut Context<Self>) -> gpui::Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(self.description("Workspace theme"))
+            .child(div().flex().flex_wrap().gap(px(6.0)).children(
+                WorkspaceTheme::ALL.into_iter().map(|theme| {
+                    self.text_button(
+                        theme.label(),
+                        theme.label(),
+                        Change::WorkspaceTheme(theme),
                         cx,
-                    )),
-            )
+                    )
+                }),
+            ))
     }
 
     fn window_page(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let p = self.snapshot.palette;
-        let a = self.snapshot.appearance;
         div()
             .flex()
             .flex_col()
@@ -1101,27 +933,6 @@ impl SettingsWindow {
             .child(self.heading("Window", "Set the atmosphere and make room for your work."))
             .child(
                 self.card()
-                    .child(self.row(112.0, false)
-                        .child(self.slider("transparency", "Transparency", Slider::Transparency, "%", cx))
-                        .child(self.slider("blur", "Window blur", Slider::Blur, "", cx)))
-                    .child(
-                        self.row(56.0, false)
-                            .child(self.row_label(
-                                "Main pane glass",
-                                if p.dark {
-                                    "Apply transparency to the shell and its toolbar."
-                                } else {
-                                    "Light mode keeps surfaces opaque."
-                                },
-                            ))
-                            .child(self.toggle(
-                                "main-glass",
-                                p.dark && a.main_glass,
-                                p.dark,
-                                Change::Glass,
-                                cx,
-                            )),
-                    )
                     .child(
                         self.row(56.0, false)
                             .child(self.row_label(
@@ -1137,19 +948,42 @@ impl SettingsWindow {
                             )),
                     )
                     .child(
+                        self.row(56.0, false)
+                            .child(
+                                self.row_label(
+                                    "Glass",
+                                    "Use the workspace surface with native blur.",
+                                ),
+                            )
+                            .child(self.toggle(
+                                "glass",
+                                self.snapshot.palette.dark && self.snapshot.appearance.glass,
+                                self.snapshot.palette.dark,
+                                Change::Glass,
+                                cx,
+                            )),
+                    )
+                    .child(self.row(56.0, false)
+                        .child(self.row_label(
+                            "Zen mode",
+                            "Saved for the main window · hide chrome and focus on the terminal.",
+                        ))
+                        .child(self.toggle("zen", self.snapshot.zen, true, Change::Zen, cx)))
+                    .child(
                         self.row(56.0, true)
                             .child(self.row_label(
-                                "Zen mode",
-                                "Saved for the main window · hide chrome and focus on the terminal.",
+                                "Edge-to-edge terminal",
+                                "Remove the outer margin and rounded corners in both terminal windows.",
                             ))
-                            .child(self.toggle("zen", self.snapshot.zen, true, Change::Zen, cx)),
+                            .child(self.toggle(
+                                "terminal-edge-to-edge",
+                                !self.snapshot.appearance.inset,
+                                true,
+                                Change::Inset,
+                                cx,
+                            )),
                     ),
             )
-            .child(self.description(if p.dark {
-                "Shell and toolbar use this transparency; the surround is 30% less transparent. 0% is solid. Text stays opaque."
-            } else {
-                "Transparency, blur, and glass are available in dark mode. Your values are kept."
-            }))
     }
 
     fn font_picker_key_down(
@@ -1438,6 +1272,9 @@ impl SettingsWindow {
             .child(self.heading("Herdr follow", "Spaces and agents share the Herdr window. This window follows with local terminals."))
             .child(self.card()
                 .child(self.row(72.0, false)
+                    .child(self.row_label("Show Herdr indicators", "Show Herdr, agent and follow status icons in the local window."))
+                    .child(self.toggle("show-herdr-info", self.snapshot.follow.show_herdr_info, true, Change::ShowHerdrInfo, cx)))
+                .child(self.row(72.0, false)
                     .child(self.row_label("Enable Herdr follow", "Reuse a local shell and its splits for each selected agent."))
                     .child(self.toggle("enable-follow", self.snapshot.follow.enabled, true, Change::Follow, cx)))
                 .child(self.row(72.0, false)
@@ -1660,16 +1497,20 @@ impl SettingsWindow {
                             cx.notify();
                         }
                     }))
-                    .when(category == Category::Integrations, |tab| {
-                        tab.child(crate::ui::herdr_icon())
-                    })
-                    .when(category != Category::Integrations, |tab| {
-                        tab.child(icon(glyph).text_color(rgb(if selected {
-                            p.accent
-                        } else {
-                            p.muted
-                        })))
-                    })
+                    .when(
+                        category == Category::Integrations && self.snapshot.follow.show_herdr_info,
+                        |tab| tab.child(crate::ui::herdr_icon()),
+                    )
+                    .when(
+                        category != Category::Integrations || !self.snapshot.follow.show_herdr_info,
+                        |tab| {
+                            tab.child(icon(glyph).text_color(rgb(if selected {
+                                p.accent
+                            } else {
+                                p.muted
+                            })))
+                        },
+                    )
                     .child(self.t(label)),
             );
         }
@@ -1788,10 +1629,9 @@ impl Render for SettingsWindow {
             .palette(TerminalApp::system_dark(window));
         self.snapshot.palette = p;
         window.set_window_title(self.t("MonoTerm · ONES Settings"));
-        let material = (p.alpha, self.snapshot.appearance.blur_radius);
+        let material = p.glass;
         if self.applied_material != Some(material) {
-            self.material_error =
-                crate::window_style::apply_material(window, material.0, material.1).err();
+            self.material_error = crate::window_style::apply_material(window, material).err();
             self.applied_material = Some(material);
         }
         let page = match self.category {
@@ -1817,18 +1657,6 @@ impl Render for SettingsWindow {
             .bg(rgba((p.shell << 8) | (p.alpha * 255.0) as u32))
             .text_color(rgb(p.text))
             .font_family(".SystemUIFont")
-            .on_mouse_move(
-                cx.listener(|settings, event: &gpui::MouseMoveEvent, _, cx| {
-                    if let Some(slider) = settings.dragging {
-                        if event.pressed_button == Some(MouseButton::Left) {
-                            settings.set_slider(slider, event.position.x, cx);
-                        } else {
-                            settings.dragging = None;
-                        }
-                    }
-                }),
-            )
-            .capture_any_mouse_up(cx.listener(|settings, _, _, _| settings.dragging = None))
             .on_action(
                 cx.listener(|settings, _: &CloseSettings, window, cx| settings.close(window, cx)),
             )

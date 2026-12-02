@@ -11,8 +11,8 @@ use crate::{
     session::Session,
 };
 use gpui::{
-    Bounds, Context, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowOptions, point, prelude::*, px, size,
+    Context, TitlebarOptions, Window, WindowBackgroundAppearance, WindowOptions, point, prelude::*,
+    px, size,
 };
 use std::path::Path;
 
@@ -331,11 +331,6 @@ impl TerminalApp {
         };
         let owner = cx.entity();
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                window.display(cx).map(|display| display.id()),
-                size(px(1000.0), px(700.0)),
-                cx,
-            ))),
             titlebar: Some(TitlebarOptions {
                 title: Some(format!("Herdr — {}", crate::APP_NAME).into()),
                 appears_transparent: true,
@@ -343,7 +338,12 @@ impl TerminalApp {
             }),
             window_background: WindowBackgroundAppearance::Transparent,
             window_min_size: Some(size(px(640.0), px(360.0))),
-            ..Default::default()
+            ..crate::window_preferences::WindowFrame::options(
+                self.window_preferences.herdr_frame.as_ref(),
+                window.display(cx).map(|d| d.id()),
+                size(px(1000.), px(700.)),
+                cx,
+            )
         };
         // Opening a window draws synchronously; release the main entity first.
         cx.defer(move |cx| {
@@ -354,13 +354,11 @@ impl TerminalApp {
                     root.typography.font(),
                     root.font_size,
                     root.palette,
-                    root.appearance.blur_radius,
                     root.language,
                     root.window_preferences.herdr.clone(),
                 )
             });
-            let (current, existing, font, font_size, palette, blur_radius, language, layout) =
-                preferences;
+            let (current, existing, font, font_size, palette, language, layout) = preferences;
             if current.as_ref() != Some(&connection) {
                 return;
             }
@@ -379,7 +377,6 @@ impl TerminalApp {
                         font,
                         font_size,
                         palette,
-                        blur_radius,
                         language,
                         layout,
                         window,
@@ -417,11 +414,10 @@ impl TerminalApp {
         let font = self.typography.font();
         let font_size = self.font_size;
         let palette = self.palette;
-        let blur_radius = self.appearance.blur_radius;
         let language = self.language;
         cx.defer(move |cx| {
             let _ = child.update(cx, |child, window, cx| {
-                child.set_preferences(font, font_size, palette, blur_radius, language, window, cx);
+                child.set_preferences(font, font_size, palette, language, window, cx);
             });
         });
     }

@@ -6,7 +6,7 @@ use crate::{
     herdr_render::{self, CellPainter, GlyphCache},
     locale::Language,
     shell_surface, toast, ui,
-    window_chrome::{self, SHELL_INSET, SHELL_RADIUS, TOOLBAR_CENTER, TOOLBAR_HEIGHT},
+    window_chrome::{self, TOOLBAR_CENTER, TOOLBAR_HEIGHT},
 };
 use gpui::{
     App, Bounds, Context, DispatchPhase, ElementInputHandler, Entity, EntityInputHandler,
@@ -63,7 +63,6 @@ pub(crate) struct HerdrWindow {
     glyph_cache: GlyphCache,
     palette: Palette,
     toast: Entity<toast::Toast>,
-    blur_radius: u32,
     language: Language,
     sidebar_visible: bool,
     sidebar_view: sidebar_menu::SidebarView,
@@ -113,12 +112,19 @@ impl HerdrWindow {
         font: Font,
         font_size: f32,
         palette: Palette,
-        blur_radius: u32,
         language: Language,
         preferences: crate::window_preferences::HerdrPreferences,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.observe_window_bounds(window, |view: &mut Self, window, cx| {
+            if let Some(frame) = crate::window_preferences::WindowFrame::capture(window, cx) {
+                view.owner.update(cx, |root, _| {
+                    root.window_preferences.herdr_frame = Some(frame)
+                });
+            }
+        })
+        .detach();
         let observation = cx.observe(&connection, |view, _, cx| {
             if !view.connection.read(cx).connected() {
                 view.split_drag = None;
@@ -178,7 +184,6 @@ impl HerdrWindow {
             glyph_cache: GlyphCache::default(),
             palette,
             toast: toast::new(window, palette, cx),
-            blur_radius,
             language,
             sidebar_visible: preferences.visible,
             sidebar_view: preferences.view,
@@ -236,6 +241,7 @@ impl HerdrWindow {
 
     fn detach(&mut self, cx: &mut Context<Self>) {
         self.owner.update(cx, |root, cx| {
+            root.save_window_frames();
             root.herdr_window = None;
             cx.notify();
         });
@@ -263,13 +269,11 @@ impl HerdrWindow {
         self.record(result, cx);
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn set_preferences(
         &mut self,
         font: Font,
         font_size: f32,
         palette: Palette,
-        blur_radius: u32,
         language: Language,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -281,7 +285,6 @@ impl HerdrWindow {
         self.font = font;
         self.font_size = font_size;
         self.palette = palette;
-        self.blur_radius = blur_radius;
         self.language = language;
         self.apply_material(window, cx);
         cx.notify();
@@ -299,8 +302,7 @@ impl HerdrWindow {
     }
 
     fn apply_material(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let result =
-            crate::window_style::apply_material(window, self.palette.alpha, self.blur_radius);
+        let result = crate::window_style::apply_material(window, self.palette.glass);
         if let Err(error) = result {
             self.error = Some(error);
         }
@@ -748,12 +750,12 @@ impl HerdrWindow {
                             }
                             SidebarDrag::Sections => {
                                 let available = (f32::from(window.viewport_size().height)
-                                    - SHELL_INSET
+                                    - view.palette.shell_inset()
                                     - TOOLBAR_HEIGHT
                                     - window_chrome::SECTION_HANDLE)
                                     .max(1.0);
                                 let desired = f32::from(event.position.y)
-                                    - SHELL_INSET
+                                    - view.palette.shell_inset()
                                     - TOOLBAR_HEIGHT
                                     - window_chrome::SECTION_HANDLE / 2.0;
                                 view.sidebar_ratio =
@@ -1063,11 +1065,8 @@ impl Render for HerdrWindow {
         if !show_sidebar && self.sidebar_drag.take().is_some() {
             self.save_layout(cx);
         }
-        let shell_left = if show_sidebar {
-            sidebar_width
-        } else {
-            SHELL_INSET
-        };
+        let inset = p.shell_inset();
+        let shell_left = if show_sidebar { sidebar_width } else { inset };
         let notice = self.error.clone().or_else(|| {
             let connection = self.connection.read(cx);
             connection
@@ -1081,14 +1080,8 @@ impl Render for HerdrWindow {
         let link_menu = self.render_link_menu(window, cx);
         let link_tooltip = self.link_tooltip();
         let split_cursor = self.split_cursor(window.mouse_position(), cx);
-        let background = shell_surface::background(
-            &mut self.shell_corners,
-            p,
-            shell_left,
-            false,
-            shell_surface::Surround::Theme,
-            window,
-        );
+        let background =
+            shell_surface::background(&mut self.shell_corners, p, shell_left, false, window);
         div()
             .relative()
             .size_full()
@@ -1211,7 +1204,7 @@ impl Render for HerdrWindow {
                     cx.stop_propagation();
                 }),
             )
-            .child(div().h(px(SHELL_INSET)).flex_none())
+            .child(div().h(px(inset)).flex_none())
             .child(self.chrome(show_sidebar, sidebar_width, window, cx))
             .child(
                 div()
@@ -1222,7 +1215,7 @@ impl Render for HerdrWindow {
                     .when(show_sidebar, |body| {
                         body.child(self.sidebar(
                             sidebar_width,
-                            f32::from(viewport.height) - SHELL_INSET - TOOLBAR_HEIGHT,
+                            f32::from(viewport.height) - inset - TOOLBAR_HEIGHT,
                             cx,
                         ))
                         .child(self.sidebar_resize_handle(cx))
@@ -1235,10 +1228,10 @@ impl Render for HerdrWindow {
                             .flex_1()
                             .min_h_0()
                             .min_w_0()
-                            .when(!show_sidebar, |terminal| terminal.ml(px(SHELL_INSET)))
-                            .mr(px(SHELL_INSET))
-                            .mb(px(SHELL_INSET))
-                            .rounded_b(px(SHELL_RADIUS))
+                            .when(!show_sidebar, |terminal| terminal.ml(px(inset)))
+                            .mr(px(inset))
+                            .mb(px(inset))
+                            .rounded_b(px(p.shell_radius()))
                             .overflow_hidden()
                             .p(px(4.0))
                             .on_any_mouse_down(cx.listener(

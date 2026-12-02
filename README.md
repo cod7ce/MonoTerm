@@ -2,7 +2,7 @@
 
 A native macOS terminal built with Rust, GPUI and Ghostty. Each local pane owns a real PTY; Ghostty handles terminal state and GPUI renders the terminal and application.
 
-**当前版本：0.3.5。** 适用于 Apple Silicon Mac，要求 macOS 14 或更高版本。
+**当前版本：0.4.0。** 适用于 Apple Silicon Mac，要求 macOS 14 或更高版本。
 
 ## Features
 
@@ -10,7 +10,7 @@ A native macOS terminal built with Rust, GPUI and Ghostty. Each local pane owns 
 - Unicode text, ANSI styles, scrollback, mouse reporting and bracketed paste.
 - Copy on selection, Shift selection in mouse-reporting applications, and reusable copy feedback.
 - Ghostty 1.4 Kitty graphics: direct PNG/raw pixels and local files, crops, relative placements, Unicode placeholders, layering, scrolling, animation and deletion.
-- Shared Light/Dark appearance, accent colors, transparency, native blur and font preferences.
+- Shared System, Light and Dark appearance. Settings → Appearance selects one of eleven paired light/dark workspace themes and a global accent override. Settings → Window controls edge-to-edge display and the glass effect. Settings → Integrations can hide Herdr indicators without disabling follow or detaching sessions.
 - English and Simplified Chinese interfaces.
 - An optional native Herdr client with grouped repository/worktree Spaces, agent activity indicators, named tabs, and Spaces/Agents sidebar views.
 - Space menus for renaming, creating/opening worktrees, copying paths/branches, closing groups, and confirmed linked-checkout removal.
@@ -92,7 +92,7 @@ Local limits are 12 tabs, 8 panes per tab and 48 panes total. Closing a pane ter
 
 Font family and size are shared and saved automatically (Menlo, 14px by default; 10–28px). Settings → Terminal searches installed fonts, initially filters to monospace families, and previews English, CJK, code, Nerd symbols and emoji. Show all fonts includes proportional families, which still occupy terminal grid cells. Missing fonts temporarily use Menlo while retaining the chosen name. Install/uninstall font changes are detected after restarting MonoTerm. Settings itself keeps the system font.
 
-`windows.json` keeps independent main/Herdr sidebar visibility and width, main Zen mode, Herdr section choices and split ratio, and repository folding. Window-size auto-hide preserves the explicit sidebar preference. Drag sizes save on release. `typography.json` keeps family and size and accepts earlier font-enum values; existing appearance, language and integration files remain compatible.
+The main and Herdr windows restore their last position and size on the saved display when available. `windows.json` keeps independent main/Herdr sidebar visibility and width, main Zen mode, Herdr section choices and split ratio, and repository folding. Window-size auto-hide preserves the explicit sidebar preference. Drag sizes save on release. `typography.json` keeps family and size and accepts earlier font-enum values; existing appearance, language and integration files remain compatible.
 
 Cmd-hover underlines HTTP/HTTPS links and shows their destination; Cmd-click opens the system default browser. Right-click offers Copy link address; use Shift-right-click when the terminal application captures mouse input. OSC 8 destinations take priority over visible text; plain URLs support localhost and wrapped rows. Plain text without wrap metadata uses contiguous full-width rows, so an exact-edge hard newline is ambiguous. Normal selection is preserved, and a drag or changed frame cancels link activation.
 

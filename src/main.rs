@@ -25,6 +25,7 @@ mod updates;
 mod window_chrome;
 mod window_preferences;
 mod window_style;
+mod workspace_theme;
 
 pub(crate) const APP_NAME: &str = "MonoTerm · ONES";
 
@@ -86,7 +87,7 @@ struct SelectTab {
     index: usize,
 }
 
-use window_chrome::{SHELL_INSET, SHELL_RADIUS, TOOLBAR_CENTER, TOOLBAR_HEIGHT};
+use window_chrome::{SHELL_RADIUS, TOOLBAR_CENTER, TOOLBAR_HEIGHT};
 
 struct ApplicationState {
     terminal: gpui::Entity<TerminalApp>,
@@ -150,6 +151,7 @@ impl TerminalApp {
         directory: PathBuf,
         terminal_preferences: terminal_preferences::TerminalPreferences,
         terminal_notice: Option<String>,
+        layout: (window_preferences::WindowPreferences, Option<String>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -196,6 +198,7 @@ impl TerminalApp {
             }
         });
         let quit = cx.on_app_quit(|root, _| {
+            root.save_window_frames();
             root.sessions.clear();
             std::future::ready(())
         });
@@ -210,7 +213,7 @@ impl TerminalApp {
         let (language, language_notice) = locale::Language::load();
         let (typography, typography_notice) = typography::Typography::load();
         let typography_notice = typography_notice.or_else(|| typography.missing_font_notice());
-        let (window_preferences, window_notice) = window_preferences::WindowPreferences::load();
+        let (window_preferences, window_notice) = layout;
         set_menus(language, cx);
         let (follow_settings, follow_notice) = follow::FollowSettings::load();
         let palette = appearance.palette(Self::system_dark(window));
@@ -300,6 +303,12 @@ impl TerminalApp {
     }
 
     fn register_main_close(window: &mut Window, cx: &mut Context<Self>) {
+        cx.observe_window_bounds(window, |root, window, cx| {
+            if let Some(frame) = window_preferences::WindowFrame::capture(window, cx) {
+                root.window_preferences.main_frame = Some(frame);
+            }
+        })
+        .detach();
         let entity = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
             if let Err(error) = entity.update(cx, |root, cx| root.close_main(cx)) {
@@ -309,7 +318,14 @@ impl TerminalApp {
         });
     }
 
+    fn save_window_frames(&self) {
+        if let Err(error) = self.window_preferences.save() {
+            eprintln!("Save window layout: {error}");
+        }
+    }
+
     fn close_main(&mut self, cx: &mut Context<Self>) {
+        self.save_window_frames();
         self.main_window = None;
         self.follow_generation = self.follow_generation.wrapping_add(1);
         self.follow_controller.pin();
@@ -343,23 +359,26 @@ impl TerminalApp {
                 return;
             }
             let root = entity.clone();
-            if let Err(error) = cx.open_window(main_window_options(cx), move |window, cx| {
-                root.update(cx, |root, cx| {
-                    root.main_window = window.window_handle().downcast::<Self>();
-                    Self::register_main_close(window, cx);
-                    root._appearance_subscription =
-                        cx.observe_window_appearance(window, |root, window, cx| {
-                            root.apply_appearance(window, cx, false);
-                        });
-                    root.toast = toast::new(window, root.palette, cx);
-                    if let Err(error) = window_style::set_zen(window, root.zen) {
-                        root.notice = Some(error);
-                    }
-                    root.apply_appearance(window, cx, false);
-                    root.return_local(window, cx);
-                });
-                root
-            }) {
+            if let Err(error) = cx.open_window(
+                main_window_options(root.read(cx).window_preferences.main_frame.as_ref(), cx),
+                move |window, cx| {
+                    root.update(cx, |root, cx| {
+                        root.main_window = window.window_handle().downcast::<Self>();
+                        Self::register_main_close(window, cx);
+                        root._appearance_subscription =
+                            cx.observe_window_appearance(window, |root, window, cx| {
+                                root.apply_appearance(window, cx, false);
+                            });
+                        root.toast = toast::new(window, root.palette, cx);
+                        if let Err(error) = window_style::set_zen(window, root.zen) {
+                            root.notice = Some(error);
+                        }
+                        root.apply_appearance(window, cx, false);
+                        root.return_local(window, cx);
+                    });
+                    root
+                },
+            ) {
                 entity.update(cx, |root, cx| {
                     root.main_window = None;
                     root.appearance_notice = Some(format!("Open terminal window: {error}"));
@@ -844,9 +863,7 @@ impl TerminalApp {
             self.appearance_notice = None;
         }
         self.palette = self.appearance.palette(Self::system_dark(window));
-        if let Err(error) =
-            window_style::apply_material(window, self.palette.alpha, self.appearance.blur_radius)
-        {
+        if let Err(error) = window_style::apply_material(window, self.palette.glass) {
             self.appearance_notice = Some(format!("Window effect: {error}"));
         }
         if save && let Err(error) = self.appearance.save() {
@@ -938,7 +955,6 @@ impl TerminalApp {
             self.palette,
             shell_left,
             self.zen,
-            shell_surface::Surround::Accent,
             window,
         )
     }
@@ -951,94 +967,99 @@ impl TerminalApp {
     ) -> gpui::Div {
         let p = self.palette;
         let follow_tip = self.t(self.follow_label());
-        let control_offset = px(TOOLBAR_CENTER - (SHELL_INSET + TOOLBAR_HEIGHT / 2.0));
+        let control_offset = px(TOOLBAR_CENTER - (p.shell_inset() + TOOLBAR_HEIGHT / 2.0));
         window_chrome::toolbar()
             .child(
-                window_chrome::sidebar_toggle_slot(show_sidebar, sidebar_width).child(
-                    ui::icon_toggle(
-                        "toggle-sidebar",
-                        "sidebar",
-                        self.t("Toggle sidebar · ⌘B"),
-                        p,
-                        self.sidebar,
-                    )
-                    .on_click(cx.listener(|root, _, window, cx| {
-                        root.toggle_sidebar(cx);
-                        if let Some(session) = root.active_session() {
-                            session.focus(window, cx);
-                        }
-                        cx.notify();
-                    })),
-                ),
-            )
-            .child(
-                div()
-                    .relative()
-                    .top(control_offset)
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .pl_3()
+                window_chrome::sidebar_toggle_slot(show_sidebar, sidebar_width, p.shell_inset())
                     .child(
-                        ui::keyboard_control(div().id("follow-herdr"), p)
-                            .size(px(28.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(6.0))
-                            .cursor_pointer()
-                            .when(self.follow_settings.enabled, |button| {
-                                button
-                                    .bg(rgba(p.control_selected(false)))
-                                    .hover(move |style| style.bg(rgba(p.control_selected(true))))
-                            })
-                            .when(!self.follow_settings.enabled, |button| {
-                                button
-                                    .hover(move |style| style.bg(rgba(p.control_hover())))
-                                    .active(move |style| style.bg(rgba(p.control_pressed())))
-                            })
-                            .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(follow_tip, p)).into())
-                            .on_click(cx.listener(|root, _, window, cx| {
-                                root.follow_herdr(window, cx);
-                            }))
-                            .child(
-                                div()
-                                    .size(px(17.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(4.0))
-                                    .border_1()
-                                    .border_color(if self.follow_settings.enabled {
-                                        rgb(p.accent)
-                                    } else {
-                                        rgb(p.border)
-                                    })
-                                    .child(ui::herdr_icon()),
-                            ),
-                    )
-                    .child(self.follow_status_icon(15.0))
-                    .when(
-                        self.follow_settings.enabled && self.follow_controller.is_pinned(),
-                        |row| {
-                            row.child(
-                                ui::keyboard_control(div().id("resume-follow"), p)
-                                    .active(move |style| style.bg(rgba(p.control_pressed())))
-                                    .px_1()
-                                    .rounded(px(4.0))
-                                    .cursor_pointer()
-                                    .text_size(px(11.0))
-                                    .text_color(rgb(p.accent))
-                                    .hover(move |style| style.bg(rgba(p.control_hover())))
-                                    .on_click(cx.listener(|root, _, window, cx| {
-                                        root.resume_follow(window, cx)
-                                    }))
-                                    .child(self.t("Resume")),
-                            )
-                        },
+                        ui::icon_toggle(
+                            "toggle-sidebar",
+                            "sidebar",
+                            self.t("Toggle sidebar · ⌘B"),
+                            p,
+                            self.sidebar,
+                        )
+                        .on_click(cx.listener(|root, _, window, cx| {
+                            root.toggle_sidebar(cx);
+                            if let Some(session) = root.active_session() {
+                                session.focus(window, cx);
+                            }
+                            cx.notify();
+                        })),
                     ),
             )
+            .when(self.follow_settings.show_herdr_info, |toolbar| {
+                toolbar.child(
+                    div()
+                        .relative()
+                        .top(control_offset)
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .pl_3()
+                        .child(
+                            ui::keyboard_control(div().id("follow-herdr"), p)
+                                .size(px(28.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(6.0))
+                                .cursor_pointer()
+                                .when(self.follow_settings.enabled, |button| {
+                                    button
+                                        .bg(rgba(p.control_selected(false)))
+                                        .hover(move |style| {
+                                            style.bg(rgba(p.control_selected(true)))
+                                        })
+                                })
+                                .when(!self.follow_settings.enabled, |button| {
+                                    button
+                                        .hover(move |style| style.bg(rgba(p.control_hover())))
+                                        .active(move |style| style.bg(rgba(p.control_pressed())))
+                                })
+                                .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(follow_tip, p)).into())
+                                .on_click(cx.listener(|root, _, window, cx| {
+                                    root.follow_herdr(window, cx);
+                                }))
+                                .child(
+                                    div()
+                                        .size(px(17.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(4.0))
+                                        .border_1()
+                                        .border_color(if self.follow_settings.enabled {
+                                            rgb(p.accent)
+                                        } else {
+                                            rgb(p.border)
+                                        })
+                                        .child(ui::herdr_icon()),
+                                ),
+                        )
+                        .child(self.follow_status_icon(15.0))
+                        .when(
+                            self.follow_settings.enabled && self.follow_controller.is_pinned(),
+                            |row| {
+                                row.child(
+                                    ui::keyboard_control(div().id("resume-follow"), p)
+                                        .active(move |style| style.bg(rgba(p.control_pressed())))
+                                        .px_1()
+                                        .rounded(px(4.0))
+                                        .cursor_pointer()
+                                        .text_size(px(11.0))
+                                        .text_color(rgb(p.accent))
+                                        .hover(move |style| style.bg(rgba(p.control_hover())))
+                                        .on_click(cx.listener(|root, _, window, cx| {
+                                            root.resume_follow(window, cx)
+                                        }))
+                                        .child(self.t("Resume")),
+                                )
+                            },
+                        ),
+                )
+            })
             .child(div().flex_1().min_w_0().h_full().on_mouse_down(
                 MouseButton::Left,
                 |event, window, _| {
@@ -1309,7 +1330,7 @@ impl TerminalApp {
             let panes = tab.pane_count();
             let icon_name = self
                 .follow_controller
-                .tab_icon(tab)
+                .tab_icon(tab, self.follow_settings.show_herdr_info)
                 .unwrap_or("terminal-window");
             let zoom_tip = tab
                 .zoomed
@@ -1864,17 +1885,14 @@ impl Render for TerminalApp {
             self.save_layout(cx);
         }
         let p = self.palette;
-        let shell_left = if show_sidebar {
-            sidebar_width
-        } else {
-            SHELL_INSET
-        };
-        let divider_clip = (!self.zen).then(|| {
+        let inset = p.shell_inset();
+        let shell_left = if show_sidebar { sidebar_width } else { inset };
+        let divider_clip = (!self.zen && p.inset).then(|| {
             Bounds::new(
-                point(px(shell_left), px(SHELL_INSET)),
+                point(px(shell_left), px(inset)),
                 size(
-                    window.viewport_size().width - px(shell_left + SHELL_INSET),
-                    window.viewport_size().height - px(SHELL_INSET * 2.0),
+                    window.viewport_size().width - px(shell_left + inset),
+                    window.viewport_size().height - px(inset * 2.0),
                 ),
             )
         });
@@ -2058,7 +2076,7 @@ impl Render for TerminalApp {
                 .size_full()
             })
             .when(!self.zen, |e| {
-                e.child(div().h(px(SHELL_INSET)).flex_shrink_0())
+                e.child(div().h(px(inset)).flex_shrink_0())
                     .child(self.titlebar(show_sidebar, sidebar_width, cx))
             })
             .child(
@@ -2078,11 +2096,11 @@ impl Render for TerminalApp {
                             .min_h_0()
                             .flex()
                             .flex_col()
-                            .when(!self.zen && !show_sidebar, |e| e.ml(px(SHELL_INSET)))
+                            .when(!self.zen && !show_sidebar, |e| e.ml(px(inset)))
                             .when(!self.zen, |e| {
-                                e.mr(px(SHELL_INSET))
-                                    .mb(px(SHELL_INSET))
-                                    .rounded_b(px(SHELL_RADIUS))
+                                e.mr(px(inset))
+                                    .mb(px(inset))
+                                    .rounded_b(px(p.shell_radius()))
                                     .overflow_hidden()
                                     .px(px(1.0))
                                     .pb(px(1.0))
@@ -2098,15 +2116,24 @@ impl Render for TerminalApp {
                                             .items_center()
                                             .justify_center()
                                             .gap_3()
-                                            .child(self.t(if self.follow_settings.enabled {
-                                                "Waiting for a Herdr agent"
-                                            } else {
-                                                "No local terminals"
-                                            }))
-                                            .when(self.follow_settings.enabled, |element| {
-                                                element
-                                                    .child(self.label(self.follow_status.clone()))
-                                            })
+                                            .child(self.t(
+                                                if self.follow_settings.enabled
+                                                    && self.follow_settings.show_herdr_info
+                                                {
+                                                    "Waiting for a Herdr agent"
+                                                } else {
+                                                    "No local terminals"
+                                                },
+                                            ))
+                                            .when(
+                                                self.follow_settings.enabled
+                                                    && self.follow_settings.show_herdr_info,
+                                                |element| {
+                                                    element.child(
+                                                        self.label(self.follow_status.clone()),
+                                                    )
+                                                },
+                                            )
                                             .child(
                                                 self.label("Press ⌘T to open a local terminal."),
                                             ),
@@ -2150,38 +2177,43 @@ impl Render for TerminalApp {
                         ),
                 )
             })
-            .when(self.zen, |element| {
-                element.child(
-                    div()
-                        .id("zen-follow-status")
-                        .absolute()
-                        .top(px(10.0))
-                        .right(px(10.0))
-                        .h(px(30.0))
-                        .px_2()
-                        .flex()
-                        .items_center()
-                        .rounded(px(8.0))
-                        .bg(rgba((p.panel << 8) | 0x26))
-                        .when(
-                            self.follow_settings.enabled && self.follow_controller.is_pinned(),
-                            |element| ui::keyboard_control(element, p).cursor_pointer(),
-                        )
-                        .on_click(cx.listener(|root, _, window, cx| {
-                            if root.follow_settings.enabled && root.follow_controller.is_pinned() {
-                                root.resume_follow(window, cx);
-                            }
-                        }))
-                        .child(self.follow_status_icon(15.0)),
-                )
-            })
+            .when(
+                self.zen && self.follow_settings.show_herdr_info,
+                |element| {
+                    element.child(
+                        div()
+                            .id("zen-follow-status")
+                            .absolute()
+                            .top(px(10.0))
+                            .right(px(10.0))
+                            .h(px(30.0))
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .rounded(px(8.0))
+                            .bg(rgba((p.panel << 8) | 0x26))
+                            .when(
+                                self.follow_settings.enabled && self.follow_controller.is_pinned(),
+                                |element| ui::keyboard_control(element, p).cursor_pointer(),
+                            )
+                            .on_click(cx.listener(|root, _, window, cx| {
+                                if root.follow_settings.enabled
+                                    && root.follow_controller.is_pinned()
+                                {
+                                    root.resume_follow(window, cx);
+                                }
+                            }))
+                            .child(self.follow_status_icon(15.0)),
+                    )
+                },
+            )
             .when_some(self.tab_menu, |element, (id, position)| {
                 element.child(self.render_tab_menu(id, position, window, cx))
             })
             .children(self.tab_editor.clone())
             .children(self.pane_editor.as_ref().map(|(_, editor)| editor.clone()))
             .child(toast::layer(&self.toast, p, cx).when(!self.zen, |layer| {
-                layer.left(px(shell_left)).right(px(SHELL_INSET))
+                layer.left(px(shell_left)).right(px(inset))
             }))
             .into_any_element()
     }
@@ -2250,21 +2282,15 @@ fn set_menus(language: locale::Language, cx: &mut App) {
     ]);
 }
 
-fn main_window_options(cx: &App) -> WindowOptions {
+fn main_window_options(frame: Option<&window_preferences::WindowFrame>, cx: &App) -> WindowOptions {
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(1200.0), px(780.0)),
-            cx,
-        ))),
         titlebar: Some(TitlebarOptions {
             title: Some(APP_NAME.into()),
             appears_transparent: true,
             traffic_light_position: Some(point(px(12.0), px(15.0))),
         }),
         window_background: WindowBackgroundAppearance::Blurred,
-        window_min_size: Some(size(px(640.0), px(400.0))),
-        ..Default::default()
+        ..window_preferences::WindowFrame::options(frame, None, size(px(1200.), px(780.)), cx)
     }
 }
 
@@ -2357,16 +2383,27 @@ fn main() {
         cx.bind_keys((0..9).map(|index| {
             KeyBinding::new(&format!("cmd-{}", index + 1), SelectTab { index }, None)
         }));
-        match cx.open_window(main_window_options(cx), |window, cx| {
-            let terminal = cx.new(|cx| {
-                TerminalApp::new(directory, terminal_preferences, terminal_notice, window, cx)
-            });
-            cx.set_global(ApplicationState {
-                terminal: terminal.clone(),
-                about_window: None,
-            });
-            terminal
-        }) {
+        let layout = window_preferences::WindowPreferences::load();
+        match cx.open_window(
+            main_window_options(layout.0.main_frame.as_ref(), cx),
+            |window, cx| {
+                let terminal = cx.new(|cx| {
+                    TerminalApp::new(
+                        directory,
+                        terminal_preferences,
+                        terminal_notice,
+                        layout,
+                        window,
+                        cx,
+                    )
+                });
+                cx.set_global(ApplicationState {
+                    terminal: terminal.clone(),
+                    about_window: None,
+                });
+                terminal
+            },
+        ) {
             Ok(_) => cx.activate(true),
             Err(error) => {
                 eprintln!("Open terminal window: {error}");

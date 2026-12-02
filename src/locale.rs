@@ -179,6 +179,28 @@ fn chinese(english: &str) -> Option<&'static str> {
         "Project on GitHub" => "GitHub 项目",
         "Appearance" => "外观",
         "Window" => "窗口",
+        "Workspace theme" => "工作区主题",
+        "Glass" => "玻璃效果",
+        "Use the workspace surface with native blur." => "使用工作区背景色与系统模糊效果。",
+        "Edge-to-edge terminal" => "终端贴边显示",
+        "Remove the outer margin and rounded corners in both terminal windows." => {
+            "移除主窗口和 Herdr 窗口中终端的外边距和圆角。"
+        }
+        "Show Herdr indicators" => "显示 Herdr 标记",
+        "Show Herdr, agent and follow status icons in the local window." => {
+            "在本地窗口显示 Herdr、Agent 和跟随状态图标。"
+        }
+        "Theme default" => "主题默认色",
+        "Harbor" => "港湾",
+        "Moss" => "苔藓",
+        "Ember" => "余烬",
+        "Orchid" => "兰花",
+        "Tidepool" => "潮池",
+        "Dune" => "沙丘",
+        "Rosewood" => "玫瑰木",
+        "Glacier" => "冰川",
+        "Arcade" => "街机",
+        "Ink" => "墨色",
         "Terminal" => "终端",
         "Scrollback lines" => "历史记录行数",
         "Startup directory, terminal history and text appearance." => {
@@ -259,23 +281,11 @@ fn chinese(english: &str) -> Option<&'static str> {
         "Copy a color in #RRGGBB format, then choose Paste hex." => {
             "请复制 #RRGGBB 格式的颜色，然后选择“粘贴色值”。"
         }
-        "Surface hue" => "背景色相",
-        "Saturation" => "饱和度",
-        "Dark lightness" => "深色亮度",
-        "Surface tint and accent are independent. Changes apply to both windows." => {
-            "背景色调与强调色分别设置，修改会应用到两个窗口。"
-        }
         "Accent tints the sidebar and surround, and highlights selected tabs and controls." => {
-            "强调色用于侧栏和外围背景，并突出选中的标签页与控件。"
+            "强调色用于侧栏和窗口背景，并突出选中的标签页与控件。"
         }
-        "Reset colors" => "重置颜色",
         "Set the atmosphere and make room for your work." => "调整窗口氛围，为工作腾出空间。",
-        "Transparency" => "透明度",
-        "Window blur" => "窗口模糊",
-        "Main pane glass" => "主窗格玻璃效果",
-        "Apply transparency to the shell and its toolbar." => "将透明度应用到 Shell 及其工具栏。",
         "Dismiss" => "关闭提示",
-        "Light mode keeps surfaces opaque." => "浅色模式下背景保持不透明。",
         "Search installed fonts…" => "搜索已安装字体…",
         "Main window sidebar" => "主窗体侧栏",
         "Saved for this window; Herdr keeps its own sidebar preference." => {
