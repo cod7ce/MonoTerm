@@ -1,5 +1,5 @@
 /// The direction in which a split arranges its children.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Axis {
     /// Place the first child to the left of the second child.
     Horizontal,
@@ -8,7 +8,7 @@ pub enum Axis {
 }
 
 /// A nonempty pane tree. Pane IDs and split IDs have separate namespaces.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Layout {
     Leaf(usize),
     Split {
@@ -254,7 +254,7 @@ impl TabAppearance {
 }
 
 /// A nonempty tab whose active pane belongs to its layout.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Tab {
     pub id: usize,
     pub group: Option<usize>,

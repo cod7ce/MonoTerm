@@ -28,6 +28,7 @@ mod updates;
 mod window_chrome;
 mod window_preferences;
 mod window_style;
+mod workspace_state;
 mod workspace_theme;
 
 pub(crate) const APP_NAME: &str = "MonoTerm · ONES";
@@ -158,6 +159,7 @@ impl TerminalApp {
     fn new(
         directory: PathBuf,
         awaiting_open_directory: bool,
+        explicit_directory: bool,
         terminal_preferences: terminal_preferences::TerminalPreferences,
         terminal_notice: Option<String>,
         layout: (window_preferences::WindowPreferences, Option<String>),
@@ -215,6 +217,7 @@ impl TerminalApp {
             }
         });
         let quit = cx.on_app_quit(|root, _| {
+            root.save_workspace();
             root.save_window_frames();
             root.sessions.clear();
             std::future::ready(())
@@ -239,6 +242,7 @@ impl TerminalApp {
         updates::set_update_termination_handler(move || {
             app.update(|cx| {
                 root.update(cx, |root, _| {
+                    root.save_workspace();
                     root.sessions.clear();
                     true
                 })
@@ -310,9 +314,13 @@ impl TerminalApp {
             _quit: quit,
             _appearance_subscription: appearance_subscription,
         };
-        if !root.follow_settings.enabled && !awaiting_open_directory {
-            root.new_session_in(root.directory.clone(), window, cx);
-        } else {
+        let requested = root.directory.clone();
+        root.restore_workspace(window, cx);
+        if explicit_directory
+            || (root.tabs.is_empty() && !root.follow_settings.enabled && !awaiting_open_directory)
+        {
+            root.new_session_in(requested, window, cx);
+        } else if root.tabs.is_empty() {
             root.root_focus.focus(window, cx);
         }
         if root.window_preferences.main.zen {
@@ -476,6 +484,7 @@ impl TerminalApp {
     }
 
     fn close_main(&mut self, cx: &mut Context<Self>) {
+        self.save_workspace();
         self.save_window_frames();
         self.main_window = None;
         self.control = None;
@@ -535,6 +544,7 @@ impl TerminalApp {
                             root.notice = Some(error);
                         }
                         root.apply_appearance(window, cx, false);
+                        root.restore_workspace(window, cx);
                         show(root, window, cx);
                     });
                     root
@@ -2699,9 +2709,11 @@ fn main() {
             main_window_options(layout.0.main_frame.as_ref(), cx),
             |window, cx| {
                 let terminal = cx.new(|cx| {
+                    let explicit_directory = explicit_directory.is_some();
                     TerminalApp::new(
                         directory,
                         awaiting_open_directory,
+                        explicit_directory,
                         terminal_preferences,
                         terminal_notice,
                         layout,
