@@ -106,6 +106,29 @@ impl HerdrWindow {
         }
     }
 
+    pub(super) fn close_active(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        if !self.actions_available(cx) {
+            return;
+        }
+        if let Some(snapshot) = &self.connection.read(cx).snapshot {
+            let pane_count = snapshot
+                .panes
+                .iter()
+                .filter(|pane| Some(&pane.tab_id) == snapshot.focused_tab_id.as_ref())
+                .count();
+            if pane_count > 1 {
+                self.close_pane(cx);
+                return;
+            }
+            if tab_ids(snapshot).len() > 1 {
+                self.close_tab(cx);
+                return;
+            }
+        }
+        self.detach(cx);
+        window.remove_window();
+    }
+
     pub(super) fn close_pane(&mut self, cx: &mut Context<Self>) {
         let id = self
             .connection

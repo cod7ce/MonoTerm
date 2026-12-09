@@ -81,9 +81,6 @@ enum Change {
     WorkspaceTheme(WorkspaceTheme),
     Inset,
     Glass,
-    Accent(u32),
-    ThemeAccent,
-    PasteAccent,
     Sidebar,
     Zen,
     Font(f32),
@@ -271,21 +268,6 @@ impl SettingsWindow {
             self.filter_font_list(cx);
             return;
         }
-        let change = if matches!(change, Change::PasteAccent) {
-            let color = cx
-                .read_from_clipboard()
-                .and_then(|item| item.text())
-                .and_then(|text| crate::appearance::parse_accent(&text));
-            let Some(color) = color else {
-                self.local_feedback =
-                    Some("Copy a color in #RRGGBB format, then choose Paste hex.".into());
-                cx.notify();
-                return;
-            };
-            Change::Accent(color)
-        } else {
-            change
-        };
         let owner = self.owner.clone();
         // Release Settings before applying effects to any of the live windows.
         cx.defer(move |cx| {
@@ -380,8 +362,6 @@ impl SettingsWindow {
                     Change::Glass if root.palette.dark => {
                         root.appearance.glass = !root.appearance.glass
                     }
-                    Change::Accent(color) => root.appearance.accent = Some(color),
-                    Change::ThemeAccent => root.appearance.accent = None,
                     Change::Defaults => {
                         root.appearance = Appearance {
                             inset: root.appearance.inset,
@@ -615,15 +595,6 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let p = self.snapshot.palette;
-        let selected = match &change {
-            Change::WorkspaceTheme(theme) => self.snapshot.appearance.workspace_theme == *theme,
-            Change::ThemeAccent => self.snapshot.appearance.accent.is_none(),
-            _ => false,
-        };
-        let swatch = match &change {
-            Change::WorkspaceTheme(theme) => Some(theme.colors(p.dark).accent),
-            _ => None,
-        };
         crate::ui::keyboard_control(div().id(id), p)
             .h(px(30.0))
             .px(px(12.0))
@@ -633,14 +604,7 @@ impl SettingsWindow {
             .justify_center()
             .rounded(px(6.0))
             .border_1()
-            .border_color(rgb(if selected { p.accent } else { p.border }))
-            .when(selected, |button| {
-                button.bg(rgba(p.control_selected(false)))
-            })
-            .gap(px(5.0))
-            .when_some(swatch, |button, color| {
-                button.child(div().size(px(9.0)).rounded_full().bg(rgb(color)))
-            })
+            .border_color(rgb(p.border))
             .text_size(px(12.0))
             .cursor_pointer()
             .hover(move |style| style.bg(rgba(p.control_hover())))
@@ -807,50 +771,6 @@ impl SettingsWindow {
     }
 
     fn appearance_page(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let p = self.snapshot.palette;
-        let mut accents = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.0))
-            .child(self.text_button("theme-accent", "Theme default", Change::ThemeAccent, cx));
-        for (name, color) in [
-            ("Blue", 0x6aa9ef),
-            ("Violet", 0x9b8afb),
-            ("Pink", 0xdb8abe),
-            ("Coral", 0xe08e8e),
-            ("Amber", 0xdaaa63),
-            ("Sage", 0x83b59c),
-            ("Ocean", 0x7db8d9),
-            ("Forest", 0xa3c1a3),
-            ("Mint", 0x8fc9a0),
-        ] {
-            accents = accents.child(
-                crate::ui::keyboard_control(div().id(name), p)
-                    .map(crate::ui::choice_navigation)
-                    .size(px(24.0))
-                    .flex_shrink_0()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(rgb(if self.snapshot.appearance.accent == Some(color) {
-                        p.text
-                    } else {
-                        p.panel
-                    }))
-                    .hover(move |style| style.border_color(rgb(p.text)))
-                    .bg(rgb(color))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |settings, _, _, cx| {
-                        settings.change(Change::Accent(color), cx)
-                    }))
-                    .when(self.snapshot.appearance.accent == Some(color), |element| {
-                        element.child(icon("check").text_color(rgb(0x151515)))
-                    }),
-            );
-        }
         div()
             .flex()
             .flex_col()
@@ -882,29 +802,6 @@ impl SettingsWindow {
                     ),
             )
             .child(self.workspace_theme_controls(cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .child(self.description("Accent color"))
-                    .child(
-                        accents
-                            .child(div().flex_1())
-                            .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(
-                                format!(
-                                    "#{:06X}",
-                                    self.snapshot.appearance.accent.unwrap_or(p.accent)
-                                ),
-                            ))
-                            .child(self.text_button(
-                                "paste-accent",
-                                "Paste hex",
-                                Change::PasteAccent,
-                                cx,
-                            )),
-                    ),
-            )
     }
 
     fn workspace_theme_controls(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -913,16 +810,87 @@ impl SettingsWindow {
             .flex_col()
             .gap(px(8.0))
             .child(self.description("Workspace theme"))
-            .child(div().flex().flex_wrap().gap(px(6.0)).children(
-                WorkspaceTheme::ALL.into_iter().map(|theme| {
-                    self.text_button(
-                        theme.label(),
-                        theme.label(),
-                        Change::WorkspaceTheme(theme),
-                        cx,
-                    )
-                }),
-            ))
+            .child(
+                div()
+                    .id("workspace-theme-cards")
+                    .w_full()
+                    .flex()
+                    .overflow_x_scroll()
+                    .gap(px(6.0))
+                    .children(WorkspaceTheme::ALL.into_iter().map(|theme| {
+                        let colors = theme.colors(true);
+                        let selected = self.snapshot.appearance.workspace_theme == theme;
+                        crate::ui::keyboard_control(div().id(theme.label()), self.snapshot.palette)
+                            .map(crate::ui::choice_navigation)
+                            .relative()
+                            .w(px(50.0))
+                            .flex_shrink_0()
+                            .h(px(126.0))
+                            .flex()
+                            .flex_col()
+                            .overflow_hidden()
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(rgb(if selected {
+                                colors.accent
+                            } else {
+                                colors.surface
+                            }))
+                            .bg(rgb(colors.surface))
+                            .cursor_pointer()
+                            .hover(move |style| style.border_color(rgb(colors.link)))
+                            .on_click(cx.listener(move |settings, _, _, cx| {
+                                settings.change(Change::WorkspaceTheme(theme), cx)
+                            }))
+                            .child(
+                                div()
+                                    .px(px(3.0))
+                                    .h(px(22.0))
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .text_size(px(9.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate()
+                                    .text_color(rgb(colors.text))
+                                    .child(self.t(theme.label())),
+                            )
+                            .child(div().flex_1().bg(gpui::linear_gradient(
+                                155.0,
+                                gpui::linear_color_stop(rgb(colors.surface), 0.1),
+                                gpui::linear_color_stop(rgb(colors.accent), 1.0),
+                            )))
+                            .children(
+                                [
+                                    (colors.panel, 8.0),
+                                    (colors.text, 9.0),
+                                    (colors.accent, 9.0),
+                                    (colors.link, 10.0),
+                                ]
+                                .into_iter()
+                                .map(|(color, height)| div().h(px(height)).bg(rgb(color))),
+                            )
+                            .when(selected, |card| {
+                                card.child(
+                                    div()
+                                        .absolute()
+                                        .bottom(px(3.0))
+                                        .right(px(3.0))
+                                        .size(px(15.0))
+                                        .rounded_full()
+                                        .bg(rgb(colors.text))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            icon("check-thick")
+                                                .size(px(10.0))
+                                                .text_color(rgb(colors.surface)),
+                                        ),
+                                )
+                            })
+                    })),
+            )
     }
 
     fn window_page(&self, cx: &mut Context<Self>) -> gpui::Div {

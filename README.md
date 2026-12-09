@@ -10,7 +10,7 @@ A native macOS terminal built with Rust, GPUI and Ghostty. Each local pane owns 
 - Unicode text, ANSI styles, scrollback, mouse reporting and bracketed paste.
 - Copy on selection, Shift selection in mouse-reporting applications, and reusable copy feedback.
 - Ghostty 1.4 Kitty graphics: direct PNG/raw pixels and local files, crops, relative placements, Unicode placeholders, layering, scrolling, animation and deletion.
-- Shared System, Light and Dark appearance. Settings → Appearance selects one of eleven paired light/dark workspace themes and a global accent override. Settings → Window controls edge-to-edge display and the glass effect. Settings → Integrations can hide Herdr indicators without disabling follow or detaching sessions.
+- Shared System, Light and Dark appearance. Settings → Appearance selects one of eleven paired light/dark workspace themes; each theme supplies its own accent color. Settings → Window controls edge-to-edge display and the glass effect. Settings → Integrations can hide Herdr indicators without disabling follow or detaching sessions.
 - English and Simplified Chinese interfaces.
 - An optional native Herdr client with grouped repository/worktree Spaces, agent activity indicators, named tabs, and Spaces/Agents sidebar views.
 - Space menus for renaming, creating/opening worktrees, copying paths/branches, closing groups, and confirmed linked-checkout removal.
@@ -54,7 +54,7 @@ The app bundle contains its runtime resources and framework. Cargo, Zig and the 
 | Action | Shortcut |
 | --- | --- |
 | New tab | Cmd-T |
-| 关闭当前窗口 | Cmd-W |
+| 关闭当前窗格、标签页或窗口 | Cmd-W |
 | Close active tab | Cmd-Shift-W |
 | Next / previous tab | Ctrl-Tab / Ctrl-Shift-Tab |
 | Split right / below | Cmd-D / Cmd-Shift-D |
@@ -72,7 +72,9 @@ The app bundle contains its runtime resources and framework. Cargo, Zig and the 
 | Restart active shell | Cmd-Shift-R |
 | Quit | Cmd-Q |
 
-共享快捷键适用于主窗口和 Herdr 窗口。禅模式、重启 shell 和自定义标签页图标仅适用于主窗口。Cmd-Shift-E 打开本地标签页自定义或 Herdr 标签页重命名；Herdr 标签页也支持双击或右键菜单重命名。Herdr 的数字快捷键选择当前 Space 中的标签页，索引不存在时不执行操作。窗格、标签页和 agent 切换会循环；agent 切换遵循 Agents 列表的顺序和筛选条件，即使侧栏隐藏也一样。关闭按钮和 Cmd-W 均只关闭当前窗口；关闭 Herdr 窗口会解除界面连接，不关闭守护进程中的窗格。Cmd-Shift-W 仍关闭当前标签页；单独关闭窗格可使用窗格关闭按钮或“视图 → 关闭窗格”。
+共享快捷键适用于主窗口和 Herdr 窗口。禅模式、重启 shell 和自定义标签页图标仅适用于主窗口。Cmd-Shift-E 打开本地标签页自定义或 Herdr 标签页重命名；Herdr 标签页也支持双击或右键菜单重命名。Herdr 的数字快捷键选择当前 Space 中的标签页，索引不存在时不执行操作。窗格、标签页和 agent 切换会循环；agent 切换遵循 Agents 列表的顺序和筛选条件，即使侧栏隐藏也一样。
+
+Cmd-W 优先关闭当前窗格。如果它是标签页内的最后一个窗格，则关闭该标签页；如果同时也是最后一个标签页，则关闭窗口，应用继续运行。Herdr 按当前 Space 计算标签页，关闭窗口时保留守护进程中的会话。窗口关闭按钮直接关闭窗口，Cmd-Shift-W 直接关闭当前标签页，Cmd-Q 退出应用。
 
 Cmd-Shift-Enter maximizes the active pane within its tab in either window; pressing it again restores the split layout. A single-pane tab is unchanged. A dashed frame around the tab icon identifies this state and shows the restore shortcut on hover. Local zoom keeps the original split tree, ratios and running shells; cycling panes changes the maximized pane, splitting restores the layout, and closing the maximized pane reveals its siblings. Herdr uses the daemon's pane zoom state.
 

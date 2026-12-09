@@ -193,7 +193,6 @@ fn chinese(english: &str) -> Option<&'static str> {
         "Show Herdr, agent and follow status icons in the local window." => {
             "在本地窗口显示 Herdr、Agent 和跟随状态图标。"
         }
-        "Theme default" => "主题默认色",
         "Harbor" => "港湾",
         "Moss" => "苔藓",
         "Ember" => "余烬",
@@ -270,23 +269,6 @@ fn chinese(english: &str) -> Option<&'static str> {
         "System" => "跟随系统",
         "Dark" => "深色",
         "Light" => "浅色",
-        "Accent color" => "强调色",
-        "Blue" => "蓝色",
-        "Violet" => "紫色",
-        "Pink" => "粉色",
-        "Coral" => "珊瑚色",
-        "Amber" => "琥珀色",
-        "Sage" => "鼠尾草绿",
-        "Ocean" => "海蓝色",
-        "Forest" => "森林绿",
-        "Mint" => "薄荷绿",
-        "Paste hex" => "粘贴色值",
-        "Copy a color in #RRGGBB format, then choose Paste hex." => {
-            "请复制 #RRGGBB 格式的颜色，然后选择“粘贴色值”。"
-        }
-        "Accent tints the sidebar and surround, and highlights selected tabs and controls." => {
-            "强调色用于侧栏和窗口背景，并突出选中的标签页与控件。"
-        }
         "Set the atmosphere and make room for your work." => "调整窗口氛围，为工作腾出空间。",
         "Dismiss" => "关闭提示",
         "Search installed fonts…" => "搜索已安装字体…",

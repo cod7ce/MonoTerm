@@ -40,7 +40,7 @@ impl Theme {
 pub struct Appearance {
     pub theme: Theme,
     pub workspace_theme: WorkspaceTheme,
-    #[serde(deserialize_with = "deserialize_accent")]
+    #[serde(deserialize_with = "deserialize_accent", skip_serializing)]
     pub accent: Option<u32>,
     #[serde(alias = "focused_glass")]
     pub glass: bool,
@@ -206,7 +206,7 @@ impl Appearance {
             text,
             muted: mix_rgb(surface, text, 0.72),
             subtle: mix_rgb(surface, text, 0.54),
-            accent: self.accent.unwrap_or(accent),
+            accent,
             sidebar_detail: link,
             sidebar_child: mix_rgb(link, text, 0.5),
             alpha: if glass { 0.8 } else { 1.0 },
@@ -264,13 +264,6 @@ impl Appearance {
 
 fn deserialize_accent<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u32>, D::Error> {
     Option::<u32>::deserialize(deserializer).map(|color| color.map(|v| v.min(0xffffff)))
-}
-
-pub fn parse_accent(text: &str) -> Option<u32> {
-    let text = text.trim().strip_prefix('#').unwrap_or(text.trim());
-    (text.len() == 6 && text.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .then(|| u32::from_str_radix(text, 16).ok())
-        .flatten()
 }
 
 /// `MONOTERM_CONFIG_DIR`, when set, replaces the entire config directory.
@@ -415,13 +408,11 @@ mod tests {
     }
 
     #[test]
-    fn custom_accent_and_invalid_accent_text_are_handled() {
-        let mut appearance = Appearance {
-            accent: parse_accent(" #abcdef "),
+    fn legacy_custom_accent_is_ignored_in_favor_of_workspace_theme() {
+        let appearance = Appearance {
+            accent: Some(0xabcdef),
             ..Appearance::default()
         };
-        assert_eq!(appearance.palette(true).accent, 0xabcdef);
-        appearance.accent = parse_accent("#abc");
         assert_eq!(
             appearance.palette(true).accent,
             appearance.workspace_theme.colors(true).accent

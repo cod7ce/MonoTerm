@@ -54,6 +54,7 @@ actions!(
         OpenAbout,
         InstallCli,
         CloseWindow,
+        CloseActive,
         ClearTerminal,
         Restart,
         IncreaseFont,
@@ -1948,6 +1949,19 @@ impl Render for TerminalApp {
                 root.close_main(cx);
                 window.remove_window();
             }))
+            .on_action(cx.listener(|root, _: &CloseActive, window, cx| {
+                if !root.prepare_terminal_action(cx) {
+                    return;
+                }
+                if let Some(tab) = root.tabs.get(root.active)
+                    && (tab.pane_count() > 1 || root.tabs.len() > 1)
+                {
+                    root.remove_pane(tab.active_pane, true, window, cx);
+                } else {
+                    root.close_main(cx);
+                    window.remove_window();
+                }
+            }))
             .on_action(cx.listener(|root, _: &CloseSession, window, cx| {
                 if let Some(tab) = root.tabs.get(root.active) {
                     root.close_pane(tab.active_pane, window, cx);
@@ -2377,7 +2391,9 @@ fn main() {
             KeyBinding::new("cmd-shift-e", CustomizeTab, None),
             KeyBinding::new("escape", DismissTabMenu, Some("TabMenu")),
             KeyBinding::new("cmd-q", Quit, None),
-            KeyBinding::new("cmd-w", CloseWindow, None),
+            KeyBinding::new("cmd-w", CloseActive, None),
+            KeyBinding::new("cmd-w", CloseWindow, Some("Settings")),
+            KeyBinding::new("cmd-w", CloseWindow, Some("About")),
             KeyBinding::new("cmd-k", ClearTerminal, None),
             KeyBinding::new("enter", settings::ApplyScrollback, Some("ScrollbackInput")),
             KeyBinding::new("enter", settings::ApplyDirectory, Some("DirectoryInput")),
