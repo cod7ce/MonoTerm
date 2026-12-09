@@ -240,6 +240,7 @@ impl TerminalApp {
         }
         self.sessions.push(session);
         self.tabs.push(Tab::new(id, id));
+        self.sidebar_order.push(id);
         self.follow_controller.register_created(&target, id);
         self.select_content(self.tabs.len() - 1, false, window, cx);
     }

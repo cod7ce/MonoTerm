@@ -474,6 +474,8 @@ fn chinese(english: &str) -> Option<&'static str> {
         "New group" => "新建分组",
         "Edit group" => "编辑分组",
         "Tab group" => "标签组",
+        "Customize group…" => "自定义分组…",
+        "Delete group" => "删除分组",
         "Folder" => "文件夹",
         "Customize tab…" => "自定义标签页…",
         "Title" => "标题",

@@ -105,6 +105,7 @@ struct TerminalApp {
     sessions: Vec<Session>,
     tabs: Vec<Tab>,
     groups: Vec<groups::TabGroup>,
+    sidebar_order: Vec<usize>,
     control: Option<control::Endpoint>,
     active: usize,
     next_id: usize,
@@ -257,6 +258,7 @@ impl TerminalApp {
         let mut root = Self {
             sessions: Vec::new(),
             tabs: Vec::new(),
+            sidebar_order: groups.iter().map(|group| group.id).collect(),
             groups,
             control: control::Endpoint::start(),
             active: 0,
@@ -410,6 +412,7 @@ impl TerminalApp {
                 tab.group = group;
                 tab.appearance = appearance;
                 self.tabs.push(tab);
+                self.sidebar_order.push(id);
                 if !no_focus {
                     window.activate_window();
                     self.select_content(self.tabs.len() - 1, false, window, cx);
@@ -479,6 +482,7 @@ impl TerminalApp {
         self.follow_generation = self.follow_generation.wrapping_add(1);
         self.follow_controller.pin();
         for tab in self.tabs.drain(..) {
+            self.sidebar_order.retain(|item| *item != tab.id);
             self.follow_controller.close_tab(tab.id);
         }
         for session in self.sessions.drain(..) {
@@ -632,6 +636,7 @@ impl TerminalApp {
         ));
         let previous = self.tabs.get(self.active).map(|tab| tab.id);
         self.tabs.push(Tab::new(id, id));
+        self.sidebar_order.push(id);
         self.follow_controller.manual_tab_change(previous, Some(id));
         self.select_content(self.tabs.len() - 1, false, window, cx);
     }
@@ -786,6 +791,7 @@ impl TerminalApp {
         let was_active = index == self.active;
         let tab = self.tabs.remove(index);
         if tab.pane_count() == 1 {
+            self.sidebar_order.retain(|item| *item != tab.id);
             // A locally exited shell must not be recreated on the next snapshot.
             if manual || self.follow_controller.is_companion(tab.id) {
                 self.follow_controller.close_tab(tab.id);
@@ -839,6 +845,7 @@ impl TerminalApp {
         let tab = self.tabs.remove(index);
         self.follow_controller.close_tab(tab.id);
         let ids = tab.pane_ids();
+        self.sidebar_order.retain(|item| *item != tab.id);
         for id in ids {
             if let Some(index) = self.sessions.iter().position(|session| session.id == id) {
                 self.sessions.remove(index).retire();
@@ -1385,6 +1392,21 @@ impl TerminalApp {
         cx.notify();
     }
 
+    fn open_sidebar_menu(
+        &mut self,
+        id: usize,
+        position: gpui::Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dragging = None;
+        self.resizing_sidebar = false;
+        self.tab_menu = Some((id, position));
+        self.tab_menu_focus.focus(window, cx);
+        cx.stop_propagation();
+        cx.notify();
+    }
+
     fn render_tab_menu(
         &self,
         tab_id: usize,
@@ -1393,6 +1415,8 @@ impl TerminalApp {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let p = self.palette;
+        let is_group = self.groups.iter().any(|group| group.id == tab_id);
+        let item_count = if is_group { 2 } else { 3 };
         let x = position
             .x
             .min(window.viewport_size().width - px(208.0))
@@ -1423,30 +1447,33 @@ impl TerminalApp {
             .track_focus(&self.tab_menu_focus)
             .tab_group()
             .tab_stop(false)
-            .capture_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, window, cx| {
-                let stroke = &event.keystroke;
-                if stroke.modifiers.control || stroke.modifiers.alt || stroke.modifiers.platform {
-                    return;
-                }
-                let backwards = match stroke.key.as_str() {
-                    "up" => true,
-                    "down" => false,
-                    "tab" => stroke.modifiers.shift,
-                    _ => return,
-                };
-                let current = root
-                    .tab_menu_items
-                    .iter()
-                    .position(|focus| focus.is_focused(window));
-                let index = match current {
-                    Some(index) if backwards => (index + 2) % 3,
-                    Some(index) => (index + 1) % 3,
-                    None if backwards => 2,
-                    None => 0,
-                };
-                root.tab_menu_items[index].focus(window, cx);
-                cx.stop_propagation();
-            }))
+            .capture_key_down(
+                cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
+                    let stroke = &event.keystroke;
+                    if stroke.modifiers.control || stroke.modifiers.alt || stroke.modifiers.platform
+                    {
+                        return;
+                    }
+                    let backwards = match stroke.key.as_str() {
+                        "up" => true,
+                        "down" => false,
+                        "tab" => stroke.modifiers.shift,
+                        _ => return,
+                    };
+                    let current = root
+                        .tab_menu_items
+                        .iter()
+                        .position(|focus| focus.is_focused(window));
+                    let index = match current {
+                        Some(index) if backwards => (index + item_count - 1) % item_count,
+                        Some(index) => (index + 1) % item_count,
+                        None if backwards => item_count - 1,
+                        None => 0,
+                    };
+                    root.tab_menu_items[index].focus(window, cx);
+                    cx.stop_propagation();
+                }),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|root, _, window, cx| {
@@ -1474,28 +1501,52 @@ impl TerminalApp {
                     .border_1()
                     .border_color(rgb(p.border))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(item(0, "customize-tab", "Customize tab…").on_click(
-                        cx.listener(move |root, _, window, cx| root.edit_tab(tab_id, window, cx)),
-                    ))
-                    .child(
-                        item(1, "reset-tab", "Restore default").on_click(cx.listener(
-                            move |root, _, window, cx| {
-                                if let Some(tab) = root.tabs.iter_mut().find(|tab| tab.id == tab_id)
-                                {
-                                    tab.appearance = Default::default();
-                                }
-                                root.dismiss_tab_overlay(window, cx);
-                            },
-                        )),
-                    )
-                    .child(item(2, "close-tab", "Close tab").on_click(cx.listener(
-                        move |root, _, window, cx| {
-                            root.dismiss_tab_overlay(window, cx);
-                            if let Some(index) = root.tabs.iter().position(|tab| tab.id == tab_id) {
-                                root.close(index, window, cx);
-                            }
-                        },
-                    ))),
+                    .when(is_group, |menu| {
+                        menu.child(item(0, "customize-group", "Customize group…").on_click(
+                            cx.listener(move |root, _, window, cx| {
+                                root.edit_group(Some(tab_id), window, cx)
+                            }),
+                        ))
+                        .child(
+                            item(1, "delete-group", "Delete group").on_click(cx.listener(
+                                move |root, _, window, cx| {
+                                    root.delete_group(tab_id);
+                                    root.dismiss_tab_overlay(window, cx);
+                                },
+                            )),
+                        )
+                    })
+                    .when(!is_group, |menu| {
+                        menu.child(item(0, "customize-tab", "Customize tab…").on_click(
+                            cx.listener(move |root, _, window, cx| {
+                                root.edit_tab(tab_id, window, cx)
+                            }),
+                        ))
+                        .child(
+                            item(1, "reset-tab", "Restore default").on_click(cx.listener(
+                                move |root, _, window, cx| {
+                                    if let Some(tab) =
+                                        root.tabs.iter_mut().find(|tab| tab.id == tab_id)
+                                    {
+                                        tab.appearance = Default::default();
+                                    }
+                                    root.dismiss_tab_overlay(window, cx);
+                                },
+                            )),
+                        )
+                        .child(
+                            item(2, "close-tab", "Close tab").on_click(cx.listener(
+                                move |root, _, window, cx| {
+                                    root.dismiss_tab_overlay(window, cx);
+                                    if let Some(index) =
+                                        root.tabs.iter().position(|tab| tab.id == tab_id)
+                                    {
+                                        root.close(index, window, cx);
+                                    }
+                                },
+                            )),
+                        )
+                    }),
             )
             .into_any_element()
     }
@@ -1503,7 +1554,8 @@ impl TerminalApp {
     fn sidebar(&self, width: f32, cx: &mut Context<Self>) -> gpui::Div {
         let p = self.palette;
         let mut list = div().flex().flex_col().gap(px(2.0));
-        for group in self.groups.iter().map(Some).chain(std::iter::once(None)) {
+        for &item_id in &self.sidebar_order {
+            let group = self.groups.iter().find(|group| group.id == item_id);
             if let Some(group) = group {
                 list = list.child(self.group_row(group, cx));
             }
@@ -1511,7 +1563,10 @@ impl TerminalApp {
                 .tabs
                 .iter()
                 .enumerate()
-                .filter(|(_, tab)| tab.group == group.map(|g| g.id))
+                .filter(|(_, tab)| match group {
+                    Some(group) => tab.group == Some(group.id),
+                    None => tab.group.is_none() && tab.id == item_id,
+                })
                 .filter(|(index, _)| {
                     group.is_none_or(|group| !group.collapsed || *index == self.active)
                 })
@@ -1530,6 +1585,11 @@ impl TerminalApp {
                 list = list.child(
                     window_chrome::sidebar_row(("session", tab_id), selected, true, p)
                         .when(group.is_some(), |row| row.ml_3())
+                        .on_drop(
+                            cx.listener(move |root, drag: &groups::DraggedGroup, _, cx| {
+                                root.position_group(drag.0, Some(item_id), cx)
+                            }),
+                        )
                         .on_drag(
                             groups::DraggedTab(tab_id, label.clone()),
                             move |drag, _, _, cx| cx.new(|_| groups::DragLabel(drag.1.clone(), p)),
@@ -1540,12 +1600,7 @@ impl TerminalApp {
                         .on_mouse_down(
                             MouseButton::Right,
                             cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
-                                root.dragging = None;
-                                root.resizing_sidebar = false;
-                                root.tab_menu = Some((tab_id, event.position));
-                                root.tab_menu_focus.focus(window, cx);
-                                cx.stop_propagation();
-                                cx.notify();
+                                root.open_sidebar_menu(tab_id, event.position, window, cx);
                             }),
                         )
                         .child({
@@ -1586,6 +1641,9 @@ impl TerminalApp {
             .flex_col()
             .child(
                 window_chrome::sidebar_heading()
+                    .on_drop(cx.listener(|root, drag: &groups::DraggedGroup, _, cx| {
+                        root.position_group(drag.0, None, cx)
+                    }))
                     .on_drop(cx.listener(|root, drag: &groups::DraggedTab, _, cx| {
                         root.move_tab(drag.0, None, cx)
                     }))
@@ -2055,7 +2113,10 @@ impl Render for TerminalApp {
                 _ => None,
             })
             .or_else(|| self.tab_menu.map(|(id, _)| id))
-            .is_some_and(|id| !self.tabs.iter().any(|tab| tab.id == id));
+            .is_some_and(|id| {
+                !self.tabs.iter().any(|tab| tab.id == id)
+                    && !self.groups.iter().any(|group| group.id == id)
+            });
         let missing_pane_target = self
             .pane_editor
             .as_ref()
