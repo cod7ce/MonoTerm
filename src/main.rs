@@ -107,6 +107,7 @@ struct TerminalApp {
     tabs: Vec<Tab>,
     groups: Vec<groups::TabGroup>,
     sidebar_order: Vec<usize>,
+    sidebar_drop: Option<(usize, std::time::Instant)>,
     control: Option<control::Endpoint>,
     active: usize,
     next_id: usize,
@@ -263,6 +264,7 @@ impl TerminalApp {
             sessions: Vec::new(),
             tabs: Vec::new(),
             sidebar_order: groups.iter().map(|group| group.id).collect(),
+            sidebar_drop: None,
             groups,
             control: control::Endpoint::start(),
             active: 0,
@@ -1562,6 +1564,7 @@ impl TerminalApp {
     }
 
     fn sidebar(&self, width: f32, cx: &mut Context<Self>) -> gpui::Div {
+        use groups::{Destination, SidebarDrag};
         let p = self.palette;
         let mut list = div().flex().flex_col().gap(px(2.0));
         for &item_id in &self.sidebar_order {
@@ -1569,10 +1572,14 @@ impl TerminalApp {
             if let Some(group) = group {
                 list = list.child(self.group_row(group, cx));
             }
-            for (index, tab) in self
-                .tabs
+            let member_order = if group.is_some() {
+                self.sidebar_order.as_slice()
+            } else {
+                std::slice::from_ref(&item_id)
+            };
+            for (index, tab) in member_order
                 .iter()
-                .enumerate()
+                .filter_map(|id| self.tabs.iter().enumerate().find(|(_, tab)| tab.id == *id))
                 .filter(|(_, tab)| match group {
                     Some(group) => tab.group == Some(group.id),
                     None => tab.group.is_none() && tab.id == item_id,
@@ -1593,52 +1600,62 @@ impl TerminalApp {
                     .zoomed
                     .then(|| self.t("Pane maximized · ⌘⇧↵ to restore"));
                 list = list.child(
-                    window_chrome::sidebar_row(("session", tab_id), selected, true, p)
-                        .when(group.is_some(), |row| row.ml_3())
-                        .on_drop(
-                            cx.listener(move |root, drag: &groups::DraggedGroup, _, cx| {
-                                root.position_group(drag.0, Some(item_id), cx)
-                            }),
-                        )
-                        .on_drag(
-                            groups::DraggedTab(tab_id, label.clone()),
-                            move |drag, _, _, cx| cx.new(|_| groups::DragLabel(drag.1.clone(), p)),
-                        )
-                        .on_click(
-                            cx.listener(move |root, _, window, cx| root.select(index, window, cx)),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
-                                root.open_sidebar_menu(tab_id, event.position, window, cx);
-                            }),
-                        )
-                        .child({
-                            let frame = ui::tab_icon_frame(
-                                ("tab-icon", tab_id),
-                                icon_name,
-                                14.0,
-                                tab.zoomed,
-                                rgb(if selected { p.accent } else { p.muted }),
-                                rgb(p.text),
-                            );
-                            if let Some(tip) = zoom_tip {
-                                frame.tooltip(move |_, cx| cx.new(|_| ui::Tooltip(tip, p)).into())
-                            } else {
-                                frame
-                            }
-                        })
-                        .child(window_chrome::sidebar_label(selected, true, p).child(label))
-                        .when(panes > 1, |e| {
-                            e.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(icon("split-right").size(px(11.0)))
-                                    .child(self.label(panes.to_string())),
-                            )
+                    self.draggable_row(
+                        window_chrome::sidebar_row(("session", tab_id), selected, true, p),
+                        SidebarDrag {
+                            id: tab_id,
+                            group: false,
+                        },
+                        label.clone(),
+                        icon_name,
+                    )
+                    .when(group.is_some(), |row| row.w_auto().ml_3())
+                    .on_click(
+                        cx.listener(move |root, _, window, cx| root.select(index, window, cx)),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
+                            root.open_sidebar_menu(tab_id, event.position, window, cx);
                         }),
+                    )
+                    .child({
+                        let frame = ui::tab_icon_frame(
+                            ("tab-icon", tab_id),
+                            icon_name,
+                            14.0,
+                            tab.zoomed,
+                            rgb(if selected { p.accent } else { p.muted }),
+                            rgb(p.text),
+                        );
+                        if let Some(tip) = zoom_tip {
+                            frame.tooltip(move |_, cx| cx.new(|_| ui::Tooltip(tip, p)).into())
+                        } else {
+                            frame
+                        }
+                    })
+                    .child(window_chrome::sidebar_label(selected, true, p).child(label))
+                    .when(panes > 1, |e| {
+                        e.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(icon("split-right").size(px(11.0)))
+                                .child(self.label(panes.to_string())),
+                        )
+                    })
+                    .when(cx.has_active_drag(), |row| {
+                        row.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .flex_col()
+                                .child(self.drop_zone(Destination::Before(tab_id, tab.group), cx))
+                                .child(self.drop_zone(Destination::After(tab_id, tab.group), cx)),
+                        )
+                    }),
                 );
             }
         }
@@ -1651,11 +1668,11 @@ impl TerminalApp {
             .flex_col()
             .child(
                 window_chrome::sidebar_heading()
-                    .on_drop(cx.listener(|root, drag: &groups::DraggedGroup, _, cx| {
-                        root.position_group(drag.0, None, cx)
-                    }))
-                    .on_drop(cx.listener(|root, drag: &groups::DraggedTab, _, cx| {
-                        root.move_tab(drag.0, None, cx)
+                    .drag_over::<SidebarDrag>(move |style, _, _, _| {
+                        style.border_b_2().border_color(rgb(p.accent))
+                    })
+                    .on_drop(cx.listener(|root, drag: &SidebarDrag, _, cx| {
+                        root.place_item(*drag, Destination::First, cx)
                     }))
                     .child(div().flex_1().child(self.label("TABS")))
                     .child(
@@ -2093,6 +2110,13 @@ impl TerminalApp {
 
 impl Render for TerminalApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some((_, started)) = self.sidebar_drop {
+            if started.elapsed() < groups::DROP_FLASH {
+                window.request_animation_frame();
+            } else {
+                self.sidebar_drop = None;
+            }
+        }
         if self.palette != self.appearance.palette(Self::system_dark(window)) {
             self.apply_appearance(window, cx, false);
         }

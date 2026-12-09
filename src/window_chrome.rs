@@ -88,7 +88,7 @@ pub fn sidebar_row(
         .pr_2()
         .flex()
         .items_center()
-        .gap_2()
+        .gap(px(5.0))
         .rounded(px(6.0))
         .bg(rgba(p.tab_background(selected, false)))
         .when(enabled, |row| {
