@@ -1,6 +1,12 @@
 #!/bin/zsh -f
+if [[ "$1" == group || "$1" == tab || "$1" == --help || "$1" == -h || "$1" == help ]]; then
+  launcher=${0:A}
+  bundle=${launcher:h:h:h}
+  executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Contents/Info.plist") || exit 1
+  exec "$bundle/Contents/MacOS/$executable" --control-cli "$@"
+fi
 if (( $# > 1 )); then
-  print -u2 '用法：monoterm [目录]'
+  print -u2 '用法：monoterm [目录]。运行 monoterm --help 查看全部命令。'
   exit 2
 fi
 directory=${1-.}

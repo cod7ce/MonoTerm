@@ -90,6 +90,12 @@ Local limits are 12 tabs, 8 panes per tab and 48 panes total. Closing a pane ter
 
 将应用放入“应用程序”后，点击 macOS 菜单栏的 **MonoTerm · ONES → 安装 monoterm CLI**。命令会安装到当前用户的 `~/.local/bin/monoterm`。如果 shell 找不到命令，请将 `~/.local/bin` 加入 `PATH`。
 
+本地标签页支持分组。侧栏的文件夹按钮可创建分组，右键分组可修改名称和图标；点击分组标题可折叠或展开，拖动标签页可在分组间移动。分组及折叠状态保存在 `tab-groups.json`。
+
+运行 `monoterm --help` 查看命令总览，`monoterm tab --help` 或 `monoterm group --help` 查看分组用法。要查看单个命令的参数、返回值和图标选项，可运行 `monoterm tab create --help`。查看帮助无需启动应用。
+
+外部 Agent 可通过 `group_id=$(monoterm group create --title "支付项目" --icon folder | jq -r .group_id)` 在运行中的 MonoTerm 创建分组，再运行 `monoterm tab create --group "$group_id" --cwd ~/Projects/payment-api --title "支付后端" --icon server` 创建指定目录、名称和图标的标签页；第二个项目可用 `--no-focus` 在后台创建。图标支持 `terminal`、`code`、`server`、`database`、`globe`、`star`、`bolt`、`branch`、`folder` 和 `auto`。`monoterm tab list` 查询当前标签页与分组，`monoterm tab focus --tab 13` 切换标签页，`monoterm tab set --tab 13 --title "新名称" --icon code` 修改外观，`monoterm tab move --tab 13 --group "$group_id"` 移动标签页；使用 `--group none` 将标签页移出分组。控制接口通过当前用户私有的 Unix socket 与正在运行的应用通信。
+
 “设置 → 终端 → 打开终端的默认目录”支持绝对路径或 `~/` 开头的路径，留空时使用 home 目录。点击“应用”或按回车后保存到 `terminal.json`，之后新建的标签页和下次启动的终端使用该目录；不会改变已有 shell 的目录。启动时显式传入的目录参数优先于设置，已保存目录被删除或不可用时回退到 home 并显示提示。
 
 新建本地标签页始终使用设置中的默认目录，未设置时使用 home。新建分屏则读取当前活动 shell 的实际工作目录。例如在 home 中执行 `cd ABC` 后，新建分屏会打开 ABC，新建标签页仍打开默认目录。分屏读取目录失败时优先使用该会话的启动目录，仍不可用则使用默认目录或 home。Herdr 窗口中的远端窗格由守护进程管理。

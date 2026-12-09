@@ -17,8 +17,14 @@ pub enum EditorEvent {
     Cancel,
 }
 
+#[derive(Clone, Copy)]
+pub enum Target {
+    Tab(usize),
+    Group(Option<usize>),
+}
+
 pub struct TabEditor {
-    pub tab_id: usize,
+    pub target: Target,
     title: Entity<TextInput>,
     selected_icon: Option<TabIcon>,
     palette: Palette,
@@ -38,7 +44,7 @@ impl EventEmitter<EditorEvent> for TabEditor {}
 
 impl TabEditor {
     pub fn new(
-        tab_id: usize,
+        target: Target,
         appearance: &TabAppearance,
         default_title: String,
         palette: Palette,
@@ -59,7 +65,7 @@ impl TabEditor {
             cx.on_blur(&focus, window, |_, _, cx| cx.notify()),
         ];
         Self {
-            tab_id,
+            target,
             title,
             selected_icon: appearance.icon,
             palette,
@@ -228,7 +234,11 @@ impl Render for TabEditor {
                         div()
                             .text_size(px(17.0))
                             .font_weight(FontWeight::MEDIUM)
-                            .child(t("Customize tab")),
+                            .child(t(match self.target {
+                                Target::Tab(_) => "Customize tab",
+                                Target::Group(None) => "New group",
+                                Target::Group(Some(_)) => "Edit group",
+                            })),
                     )
                     .child(
                         div()

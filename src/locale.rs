@@ -471,6 +471,10 @@ fn chinese(english: &str) -> Option<&'static str> {
         }
         "Space name cannot be empty" => "Space 名称不能为空",
         "Customize tab" => "自定义标签页",
+        "New group" => "新建分组",
+        "Edit group" => "编辑分组",
+        "Tab group" => "标签组",
+        "Folder" => "文件夹",
         "Customize tab…" => "自定义标签页…",
         "Title" => "标题",
         "Icon" => "图标",

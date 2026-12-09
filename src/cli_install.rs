@@ -16,10 +16,9 @@ fn install(launcher: &Path, bin: &Path) -> io::Result<()> {
     match symlink(launcher, &destination) {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
             let previous = fs::read_link(&destination).map_err(|_| error)?;
-            if previous == launcher {
-                return Ok(());
-            }
-            if !previous.ends_with("MonoTerm · ONES.app/Contents/Resources/monoterm") {
+            if previous != launcher
+                && !previous.ends_with("MonoTerm · ONES.app/Contents/Resources/monoterm")
+            {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     destination.display().to_string(),

@@ -2,7 +2,9 @@ mod about;
 mod appearance;
 mod cli_install;
 mod companion;
+mod control;
 mod follow;
+mod groups;
 mod herdr;
 mod herdr_connection;
 mod herdr_render;
@@ -102,6 +104,8 @@ impl gpui::Global for ApplicationState {}
 struct TerminalApp {
     sessions: Vec<Session>,
     tabs: Vec<Tab>,
+    groups: Vec<groups::TabGroup>,
+    control: Option<control::Endpoint>,
     active: usize,
     next_id: usize,
     /// Active pane's starting directory, also used for the default native title.
@@ -188,6 +192,14 @@ impl TerminalApp {
                         for id in exited {
                             root.remove_pane(id, false, window, cx);
                         }
+                        while let Some(request) = root
+                            .control
+                            .as_ref()
+                            .and_then(|endpoint| endpoint.receiver.try_recv().ok())
+                        {
+                            let reply = root.handle_control(request.command, window, cx);
+                            let _ = request.reply.send(reply);
+                        }
                         if changed {
                             cx.notify();
                         }
@@ -235,11 +247,20 @@ impl TerminalApp {
         });
         let updater = cx
             .new(|cx| updates::Updater::new(std::env::var_os("MONOTERM_CONFIG_DIR").is_none(), cx));
+        let groups = groups::load();
+        let next_id = groups
+            .iter()
+            .map(|group| group.id)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
         let mut root = Self {
             sessions: Vec::new(),
             tabs: Vec::new(),
+            groups,
+            control: control::Endpoint::start(),
             active: 0,
-            next_id: 1,
+            next_id,
             directory,
             shell,
             font_size: typography.font_size,
@@ -326,11 +347,135 @@ impl TerminalApp {
         if let Err(error) = self.window_preferences.save() {
             eprintln!("Save window layout: {error}");
         }
+        groups::save(&self.groups);
+    }
+
+    fn handle_control(
+        &mut self,
+        command: control::Command,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> control::Reply {
+        use control::{Command as C, Reply};
+        match command {
+            C::Ping => Reply::success(
+                serde_json::json!({"app":"MonoTerm","version":env!("CARGO_PKG_VERSION")}),
+            ),
+            C::GroupCreate { title, icon } => {
+                if title.trim().is_empty() {
+                    return Reply::failure("Group title cannot be empty");
+                }
+                match control::appearance(
+                    Some(title),
+                    Some(icon.unwrap_or_else(|| "folder".into())),
+                ) {
+                    Ok(appearance) => Reply::success(
+                        serde_json::json!({"group_id":self.create_group(appearance)}),
+                    ),
+                    Err(error) => Reply::failure(error),
+                }
+            }
+            C::TabCreate {
+                cwd,
+                title,
+                icon,
+                group,
+                no_focus,
+            } => {
+                let directory = match terminal_preferences::existing_directory(&cwd) {
+                    Ok(path) => path,
+                    Err(error) => return Reply::failure(error),
+                };
+                if group.is_some_and(|id| !self.groups.iter().any(|g| g.id == id)) {
+                    return Reply::failure("Unknown group ID");
+                }
+                if self.tabs.len() >= 12 || self.sessions.len() >= 48 {
+                    return Reply::failure("Limit reached: 12 tabs / 48 panes.");
+                }
+                let appearance = match control::appearance(title, icon) {
+                    Ok(value) => value,
+                    Err(error) => return Reply::failure(error),
+                };
+                let id = self.next_id;
+                self.next_id += 1;
+                self.sessions.push(Session::new(
+                    id,
+                    &self.shell,
+                    &directory,
+                    self.typography.font(),
+                    self.terminal_preferences.scrollback_lines,
+                    cx,
+                ));
+                let mut tab = Tab::new(id, id);
+                tab.group = group;
+                tab.appearance = appearance;
+                self.tabs.push(tab);
+                if !no_focus {
+                    window.activate_window();
+                    self.select_content(self.tabs.len() - 1, false, window, cx);
+                } else {
+                    cx.notify();
+                }
+                Reply::success(
+                    serde_json::json!({"tab_id":id,"pane_id":id,"group_id":group,"cwd":directory}),
+                )
+            }
+            C::List => Reply::success(serde_json::json!({
+                "groups":self.groups.iter().map(|g|serde_json::json!({"group_id":g.id,"title":g.appearance.title,"icon":g.appearance.icon.map(|i|i.name()),"collapsed":g.collapsed})).collect::<Vec<_>>(),
+                "tabs":self.tabs.iter().map(|t|serde_json::json!({"tab_id":t.id,"title":self.tab_label(t),"icon":t.appearance.icon.map(|i|i.name()),"group_id":t.group,"selected":self.tabs.get(self.active).is_some_and(|a|a.id==t.id),"pane_ids":t.pane_ids(),"cwd":self.sessions.iter().find(|s|s.id==t.active_pane).and_then(Session::current_directory)})).collect::<Vec<_>>()
+            })),
+            C::TabSet { tab, title, icon } => {
+                let parsed_icon = match icon
+                    .as_deref()
+                    .map(|name| control::appearance(None, Some(name.to_string())))
+                    .transpose()
+                {
+                    Ok(value) => value.and_then(|appearance| appearance.icon),
+                    Err(error) => return Reply::failure(error),
+                };
+                let Some(target) = self.tabs.iter_mut().find(|t| t.id == tab) else {
+                    return Reply::failure("Unknown tab ID");
+                };
+                if let Some(title) = title {
+                    target.appearance.title = layout::custom_title(&title);
+                }
+                if icon.is_some() {
+                    target.appearance.icon = parsed_icon;
+                }
+                self.follow_controller.mark_used(tab);
+                cx.notify();
+                Reply::success(serde_json::json!({"tab_id":tab}))
+            }
+            C::TabFocus { tab } => {
+                let Some(index) = self.tabs.iter().position(|t| t.id == tab) else {
+                    return Reply::failure("Unknown tab ID");
+                };
+                window.activate_window();
+                self.select_content(index, false, window, cx);
+                Reply::success(
+                    serde_json::json!({"tab_id":tab,"pane_id":self.tabs[index].active_pane}),
+                )
+            }
+            C::TabMove { tab, group } => {
+                if group.is_some_and(|id| !self.groups.iter().any(|g| g.id == id)) {
+                    return Reply::failure("Unknown group ID");
+                }
+                if let Some(target) = self.tabs.iter_mut().find(|t| t.id == tab) {
+                    target.group = group;
+                    groups::save(&self.groups);
+                    cx.notify();
+                    Reply::success(serde_json::json!({"tab_id":tab,"group_id":group}))
+                } else {
+                    Reply::failure("Unknown tab ID")
+                }
+            }
+        }
     }
 
     fn close_main(&mut self, cx: &mut Context<Self>) {
         self.save_window_frames();
         self.main_window = None;
+        self.control = None;
         self.follow_generation = self.follow_generation.wrapping_add(1);
         self.follow_controller.pin();
         for tab in self.tabs.drain(..) {
@@ -375,6 +520,7 @@ impl TerminalApp {
                 move |window, cx| {
                     root.update(cx, |root, cx| {
                         root.main_window = window.window_handle().downcast::<Self>();
+                        root.control = control::Endpoint::start();
                         Self::register_main_close(window, cx);
                         root._appearance_subscription =
                             cx.observe_window_appearance(window, |root, window, cx| {
@@ -1142,13 +1288,30 @@ impl TerminalApp {
         };
         let appearance = tab.appearance.clone();
         let default_title = self.default_tab_label(tab);
+        self.edit_appearance(
+            tab_editor::Target::Tab(tab_id),
+            appearance,
+            default_title,
+            window,
+            cx,
+        );
+    }
+
+    fn edit_appearance(
+        &mut self,
+        target: tab_editor::Target,
+        appearance: layout::TabAppearance,
+        default_title: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.pane_editor = None;
         self.pane_editor_subscription = None;
         self.dragging = None;
         self.resizing_sidebar = false;
         let editor = cx.new(|cx| {
             tab_editor::TabEditor::new(
-                tab_id,
+                target,
                 &appearance,
                 default_title,
                 self.palette,
@@ -1157,18 +1320,24 @@ impl TerminalApp {
                 cx,
             )
         });
-        self.tab_editor_subscription =
-            Some(
-                cx.subscribe_in(&editor, window, move |root, _, event, window, cx| {
-                    if let tab_editor::EditorEvent::Save(appearance) = event
-                        && let Some(tab) = root.tabs.iter_mut().find(|tab| tab.id == tab_id)
-                    {
-                        tab.appearance = appearance.clone();
-                        root.follow_controller.mark_used(tab_id);
+        self.tab_editor_subscription = Some(cx.subscribe_in(
+            &editor,
+            window,
+            move |root, _, event, window, cx| {
+                if let tab_editor::EditorEvent::Save(appearance) = event {
+                    match target {
+                        tab_editor::Target::Tab(id) => {
+                            if let Some(tab) = root.tabs.iter_mut().find(|tab| tab.id == id) {
+                                tab.appearance = appearance.clone();
+                                root.follow_controller.mark_used(id);
+                            }
+                        }
+                        tab_editor::Target::Group(id) => root.save_group(id, appearance.clone()),
                     }
-                    root.dismiss_tab_overlay(window, cx);
-                }),
-            );
+                }
+                root.dismiss_tab_overlay(window, cx);
+            },
+        ));
         editor.update(cx, |editor, cx| editor.focus(window, cx));
         self.tab_editor = Some(editor);
         self.tab_menu = None;
@@ -1334,61 +1503,79 @@ impl TerminalApp {
     fn sidebar(&self, width: f32, cx: &mut Context<Self>) -> gpui::Div {
         let p = self.palette;
         let mut list = div().flex().flex_col().gap(px(2.0));
-        for (index, tab) in self.tabs.iter().enumerate() {
-            let selected = index == self.active;
-            let tab_id = tab.id;
-            let label = self.tab_label(tab);
-            let panes = tab.pane_count();
-            let icon_name = self
-                .follow_controller
-                .tab_icon(tab, self.follow_settings.show_herdr_info)
-                .unwrap_or("terminal-window");
-            let zoom_tip = tab
-                .zoomed
-                .then(|| self.t("Pane maximized · ⌘⇧↵ to restore"));
-            list = list.child(
-                window_chrome::sidebar_row(("session", tab_id), selected, true, p)
-                    .on_click(
-                        cx.listener(move |root, _, window, cx| root.select(index, window, cx)),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
-                            root.dragging = None;
-                            root.resizing_sidebar = false;
-                            root.tab_menu = Some((tab_id, event.position));
-                            root.tab_menu_focus.focus(window, cx);
-                            cx.stop_propagation();
-                            cx.notify();
-                        }),
-                    )
-                    .child({
-                        let frame = ui::tab_icon_frame(
-                            ("tab-icon", tab_id),
-                            icon_name,
-                            14.0,
-                            tab.zoomed,
-                            rgb(if selected { p.accent } else { p.muted }),
-                            rgb(p.text),
-                        );
-                        if let Some(tip) = zoom_tip {
-                            frame.tooltip(move |_, cx| cx.new(|_| ui::Tooltip(tip, p)).into())
-                        } else {
-                            frame
-                        }
-                    })
-                    .child(window_chrome::sidebar_label(selected, true, p).child(label))
-                    .when(panes > 1, |e| {
-                        e.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(icon("split-right").size(px(11.0)))
-                                .child(self.label(panes.to_string())),
+        for group in self.groups.iter().map(Some).chain(std::iter::once(None)) {
+            if let Some(group) = group {
+                list = list.child(self.group_row(group, cx));
+            }
+            for (index, tab) in self
+                .tabs
+                .iter()
+                .enumerate()
+                .filter(|(_, tab)| tab.group == group.map(|g| g.id))
+                .filter(|(index, _)| {
+                    group.is_none_or(|group| !group.collapsed || *index == self.active)
+                })
+            {
+                let selected = index == self.active;
+                let tab_id = tab.id;
+                let label = self.tab_label(tab);
+                let panes = tab.pane_count();
+                let icon_name = self
+                    .follow_controller
+                    .tab_icon(tab, self.follow_settings.show_herdr_info)
+                    .unwrap_or("terminal-window");
+                let zoom_tip = tab
+                    .zoomed
+                    .then(|| self.t("Pane maximized · ⌘⇧↵ to restore"));
+                list = list.child(
+                    window_chrome::sidebar_row(("session", tab_id), selected, true, p)
+                        .when(group.is_some(), |row| row.ml_3())
+                        .on_drag(
+                            groups::DraggedTab(tab_id, label.clone()),
+                            move |drag, _, _, cx| cx.new(|_| groups::DragLabel(drag.1.clone(), p)),
                         )
-                    }),
-            );
+                        .on_click(
+                            cx.listener(move |root, _, window, cx| root.select(index, window, cx)),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
+                                root.dragging = None;
+                                root.resizing_sidebar = false;
+                                root.tab_menu = Some((tab_id, event.position));
+                                root.tab_menu_focus.focus(window, cx);
+                                cx.stop_propagation();
+                                cx.notify();
+                            }),
+                        )
+                        .child({
+                            let frame = ui::tab_icon_frame(
+                                ("tab-icon", tab_id),
+                                icon_name,
+                                14.0,
+                                tab.zoomed,
+                                rgb(if selected { p.accent } else { p.muted }),
+                                rgb(p.text),
+                            );
+                            if let Some(tip) = zoom_tip {
+                                frame.tooltip(move |_, cx| cx.new(|_| ui::Tooltip(tip, p)).into())
+                            } else {
+                                frame
+                            }
+                        })
+                        .child(window_chrome::sidebar_label(selected, true, p).child(label))
+                        .when(panes > 1, |e| {
+                            e.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(icon("split-right").size(px(11.0)))
+                                    .child(self.label(panes.to_string())),
+                            )
+                        }),
+                );
+            }
         }
         div()
             .font(self.typography.font())
@@ -1399,7 +1586,15 @@ impl TerminalApp {
             .flex_col()
             .child(
                 window_chrome::sidebar_heading()
+                    .on_drop(cx.listener(|root, drag: &groups::DraggedTab, _, cx| {
+                        root.move_tab(drag.0, None, cx)
+                    }))
                     .child(div().flex_1().child(self.label("TABS")))
+                    .child(
+                        icon_button("new-group", "folder", self.t("New group"), p).on_click(
+                            cx.listener(|root, _, window, cx| root.edit_group(None, window, cx)),
+                        ),
+                    )
                     .child(
                         icon_button("new-tab", "plus", self.t("New tab · ⌘T"), p).on_click(
                             cx.listener(|root, _, window, cx| root.new_session(window, cx)),
@@ -1855,7 +2050,10 @@ impl Render for TerminalApp {
         let missing_overlay_target = self
             .tab_editor
             .as_ref()
-            .map(|editor| editor.read(cx).tab_id)
+            .and_then(|editor| match editor.read(cx).target {
+                tab_editor::Target::Tab(id) => Some(id),
+                _ => None,
+            })
             .or_else(|| self.tab_menu.map(|(id, _)| id))
             .is_some_and(|id| !self.tabs.iter().any(|tab| tab.id == id));
         let missing_pane_target = self
@@ -2320,6 +2518,14 @@ fn main_window_options(frame: Option<&window_preferences::WindowFrame>, cx: &App
 }
 
 fn main() {
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    if raw_args.first().is_some_and(|arg| arg == "--control-cli") {
+        if let Err(error) = control::cli(&raw_args[1..]) {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+        return;
+    }
     let argument = std::env::args_os().nth(1);
     let awaiting_open_directory = argument.as_deref() == Some("--open-directory-event".as_ref());
     let explicit_directory = argument

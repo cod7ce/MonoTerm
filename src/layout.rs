@@ -174,7 +174,8 @@ impl Layout {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TabIcon {
     Terminal,
     Code,
@@ -184,10 +185,11 @@ pub enum TabIcon {
     Star,
     Bolt,
     Branch,
+    Folder,
 }
 
 impl TabIcon {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Terminal,
         Self::Code,
         Self::Server,
@@ -196,6 +198,7 @@ impl TabIcon {
         Self::Star,
         Self::Bolt,
         Self::Branch,
+        Self::Folder,
     ];
 
     pub fn name(self) -> &'static str {
@@ -208,6 +211,7 @@ impl TabIcon {
             Self::Star => "star",
             Self::Bolt => "bolt",
             Self::Branch => "branch",
+            Self::Folder => "folder",
         }
     }
 
@@ -221,11 +225,13 @@ impl TabIcon {
             Self::Star => "Star",
             Self::Bolt => "Lightning",
             Self::Branch => "Branch",
+            Self::Folder => "Folder",
         }
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
 pub struct TabAppearance {
     pub title: Option<String>,
     pub icon: Option<TabIcon>,
@@ -251,6 +257,7 @@ impl TabAppearance {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tab {
     pub id: usize,
+    pub group: Option<usize>,
     pub layout: Layout,
     pub active_pane: usize,
     /// Show only the active pane while retaining the full layout.
@@ -263,6 +270,7 @@ impl Tab {
     pub fn new(id: usize, pane_id: usize) -> Self {
         Self {
             id,
+            group: None,
             layout: Layout::new(pane_id),
             active_pane: pane_id,
             zoomed: false,
@@ -328,6 +336,7 @@ impl Tab {
         pane_titles.remove(&target);
         Some(Self {
             id: self.id,
+            group: self.group,
             zoomed: self.zoomed && self.active_pane != target && layout.pane_count() > 1,
             layout,
             active_pane,
