@@ -55,6 +55,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" \
   "$APP/Contents/Resources/licenses/gpui-ghostty" "$APP/Contents/Resources/licenses/gpui"
 cp "$ROOT/target/$PROFILE/monoterm" "$APP/Contents/MacOS/$EXECUTABLE"
 chmod 755 "$APP/Contents/MacOS/$EXECUTABLE"
+install -m 755 "$ROOT/scripts/monoterm" "$APP/Contents/Resources/monoterm"
 cp "$ROOT/scripts/Info.plist" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :MonoTermBuildProfile string $PROFILE" "$APP/Contents/Info.plist"
 cp "$ROOT/assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"

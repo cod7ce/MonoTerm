@@ -1155,7 +1155,7 @@ impl Render for HerdrWindow {
                     return;
                 }
                 view.cancel_links();
-                TerminalApp::show_main(view.owner.clone(), cx);
+                TerminalApp::show_main(view.owner.clone(), None, cx);
             }))
             .on_action(cx.listener(|view, _: &crate::ToggleSettings, window, cx| {
                 if view.link_menu_open() || !view.composition.is_empty() {

@@ -3046,8 +3046,9 @@ checksum = "e53debba6bda7a793e5f99b8dacf19e626084f525f7829104ba9898f367d85ff"
 
 [[package]]
 name = "monoterm"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
+ "async-channel 2.5.0",
  "cc",
  "gpui",
  "gpui_ghostty_terminal",
@@ -3063,6 +3064,7 @@ dependencies = [
  "toml 0.8.23",
  "unicode-segmentation",
  "unicode-width",
+ "url",
 ]
 
 [[package]]

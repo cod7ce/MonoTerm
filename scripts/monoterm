@@ -1,0 +1,38 @@
+#!/bin/zsh -f
+if (( $# > 1 )); then
+  print -u2 '用法：monoterm [目录]'
+  exit 2
+fi
+directory=${1-.}
+if [[ ! -d "$directory" || ! -x "$directory" ]]; then
+  print -u2 -r -- "无法打开目录：$directory"
+  exit 2
+fi
+launcher=${0:A}
+bundle=${launcher:h:h:h}
+bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$bundle/Contents/Info.plist") || exit 1
+installed="/Applications/${bundle:t}"
+running=$(/usr/bin/osascript -l JavaScript - "$bundle_id" "$installed" <<'JXA'
+ObjC.import('AppKit')
+function run([identifier, installed]) {
+  const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(identifier)
+  const paths = []
+  for (let index = 0; index < apps.count; index++) {
+    paths.push(ObjC.unwrap(apps.objectAtIndex(index).bundleURL.path))
+  }
+  if (paths.includes(installed)) return installed
+  if (paths.length > 1) throw Error('多个 MonoTerm 实例正在运行，无法确定目标窗口。')
+  return paths[0] || ''
+}
+JXA
+) || exit 1
+if [[ -n "$running" ]]; then
+  bundle=$running
+elif [[ -d "$installed" ]]; then
+  bundle=$installed
+fi
+if [[ ! -x "$bundle/Contents/Resources/monoterm" ]]; then
+  print -u2 -r -- "此版本尚不支持从命令行新建标签页，请更新并重新打开：$bundle"
+  exit 1
+fi
+exec /usr/bin/open -a "$bundle" "${directory:A}" --args --open-directory-event

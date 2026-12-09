@@ -1,5 +1,6 @@
 mod about;
 mod appearance;
+mod cli_install;
 mod companion;
 mod follow;
 mod herdr;
@@ -51,6 +52,7 @@ actions!(
     [
         Quit,
         OpenAbout,
+        InstallCli,
         CloseWindow,
         ClearTerminal,
         Restart,
@@ -149,6 +151,7 @@ struct TerminalApp {
 impl TerminalApp {
     fn new(
         directory: PathBuf,
+        awaiting_open_directory: bool,
         terminal_preferences: terminal_preferences::TerminalPreferences,
         terminal_notice: Option<String>,
         layout: (window_preferences::WindowPreferences, Option<String>),
@@ -283,7 +286,7 @@ impl TerminalApp {
             _quit: quit,
             _appearance_subscription: appearance_subscription,
         };
-        if !root.follow_settings.enabled {
+        if !root.follow_settings.enabled && !awaiting_open_directory {
             root.new_session_in(root.directory.clone(), window, cx);
         } else {
             root.root_focus.focus(window, cx);
@@ -348,12 +351,19 @@ impl TerminalApp {
         cx.notify();
     }
 
-    fn show_main(entity: gpui::Entity<Self>, cx: &mut App) {
+    fn show_main(entity: gpui::Entity<Self>, directory: Option<PathBuf>, cx: &mut App) {
         cx.defer(move |cx| {
+            let show = move |root: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                if let Some(directory) = directory {
+                    root.follow_controller.pin();
+                    window.activate_window();
+                    root.new_session_in(directory, window, cx);
+                } else {
+                    root.return_local(window, cx);
+                }
+            };
             if let Some(main) = entity.read(cx).main_window {
-                if let Err(error) =
-                    main.update(cx, |root, window, cx| root.return_local(window, cx))
-                {
+                if let Err(error) = main.update(cx, show) {
                     eprintln!("Focus terminal window: {error}");
                 }
                 return;
@@ -374,7 +384,7 @@ impl TerminalApp {
                             root.notice = Some(error);
                         }
                         root.apply_appearance(window, cx, false);
-                        root.return_local(window, cx);
+                        show(root, window, cx);
                     });
                     root
                 },
@@ -2240,6 +2250,7 @@ fn set_menus(language: locale::Language, cx: &mut App) {
                 MenuItem::action(t("Close Window"), CloseWindow),
                 MenuItem::separator(),
                 MenuItem::action(t("Settings"), ToggleSettings),
+                MenuItem::action(t("Install monoterm CLI"), InstallCli),
                 MenuItem::action(t("Quit MonoTerm · ONES"), Quit),
             ],
         },
@@ -2295,7 +2306,11 @@ fn main_window_options(frame: Option<&window_preferences::WindowFrame>, cx: &App
 }
 
 fn main() {
-    let explicit_directory = std::env::args_os().nth(1).map(PathBuf::from);
+    let argument = std::env::args_os().nth(1);
+    let awaiting_open_directory = argument.as_deref() == Some("--open-directory-event".as_ref());
+    let explicit_directory = argument
+        .filter(|_| !awaiting_open_directory)
+        .map(PathBuf::from);
     let explicit_directory = match explicit_directory
         .map(|directory| directory.canonicalize())
         .transpose()
@@ -2317,11 +2332,23 @@ fn main() {
         };
     let terminal_notice = terminal_notice.or(directory_notice);
     let application = Application::new().with_assets(ui::Icons);
+    let (sender, directories) = async_channel::unbounded();
+    application.on_open_urls(move |urls| {
+        for raw in urls {
+            if let Ok(url) = url::Url::parse(&raw)
+                && url.scheme() == "file"
+                && let Ok(path) = url.to_file_path()
+                && path.is_dir()
+            {
+                let _ = sender.try_send(path);
+            }
+        }
+    });
     application.on_reopen(|cx| {
         if cx.windows().is_empty()
             && let Some(state) = cx.try_global::<ApplicationState>()
         {
-            TerminalApp::show_main(state.terminal.clone(), cx);
+            TerminalApp::show_main(state.terminal.clone(), None, cx);
         }
     });
     application.run(move |cx: &mut App| {
@@ -2331,14 +2358,15 @@ fn main() {
         cx.set_quit_mode(QuitMode::Explicit);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &OpenAbout, cx| cx.defer(about::open));
+        cx.on_action(|_: &InstallCli, cx| cx.defer(cli_install::from_menu));
         cx.on_action(|_: &NewSession, cx| {
             if let Some(state) = cx.try_global::<ApplicationState>() {
-                TerminalApp::show_main(state.terminal.clone(), cx);
+                TerminalApp::show_main(state.terminal.clone(), None, cx);
             }
         });
         cx.on_action(|_: &ReturnLocal, cx| {
             if let Some(state) = cx.try_global::<ApplicationState>() {
-                TerminalApp::show_main(state.terminal.clone(), cx);
+                TerminalApp::show_main(state.terminal.clone(), None, cx);
             }
         });
         text_input::init(cx);
@@ -2390,6 +2418,7 @@ fn main() {
                 let terminal = cx.new(|cx| {
                     TerminalApp::new(
                         directory,
+                        awaiting_open_directory,
                         terminal_preferences,
                         terminal_notice,
                         layout,
@@ -2404,7 +2433,23 @@ fn main() {
                 terminal
             },
         ) {
-            Ok(_) => cx.activate(true),
+            Ok(_) => {
+                cx.activate(true);
+                cx.spawn(async move |cx| {
+                    while let Ok(directory) = directories.recv().await {
+                        if cx
+                            .update(|cx| {
+                                let terminal = cx.global::<ApplicationState>().terminal.clone();
+                                TerminalApp::show_main(terminal, Some(directory), cx);
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
             Err(error) => {
                 eprintln!("Open terminal window: {error}");
                 cx.quit();

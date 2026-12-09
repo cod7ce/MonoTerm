@@ -2,7 +2,7 @@
 
 MonoTerm's local release scripts build an Apple Silicon (`arm64`) application for macOS 14 or later, sign an update archive, and write release assets under `dist/`. They do not launch the app, upload assets, create Git tags, or publish releases. Run these commands from the repository on an Apple Silicon Mac with Xcode command-line tools, Rust, Python 3.11 or later, and `curl`. Prepare the pinned native dependencies with `bash scripts/bootstrap.sh` first.
 
-版本号以 `Cargo.toml` 为准，当前为 `0.4.0`。`scripts/Info.plist` 中的 `CFBundleShortVersionString` 和 `CFBundleVersion` 必须与其稳定版 `0.x.x` 版本号一致。运行 `python3 -I scripts/version.py` 可校验元数据并输出版本号。保留应用标识 **`local.monoterm.app`**，确保更新前后使用相同的应用身份。
+版本号以 `Cargo.toml` 为准。`scripts/Info.plist` 中的 `CFBundleShortVersionString` 和 `CFBundleVersion` 必须与其稳定版 `0.x.x` 版本号一致。运行 `python3 -I scripts/version.py` 可校验元数据并输出版本号。保留应用标识 **`local.monoterm.app`**，确保更新前后使用相同的应用身份。
 
 ## Sparkle SDK
 
@@ -68,7 +68,7 @@ CODE_SIGN_IDENTITY='Developer ID Application: Your Name (TEAMID)' \
 
 A real identity adds hardened runtime and a signing timestamp to all embedded code. These scripts do not notarize or staple. An Ed25519 update signature authenticates the archive to Sparkle; it does not establish Developer ID trust or bypass Gatekeeper. An ad hoc build can pass local signature checks and still be blocked when downloaded. If notarizing separately, notarize and staple the completed app before using `--skip-build` below, so the final archived bytes receive the update signature.
 
-## 打包 0.4.0
+## 打包示例（以 0.4.0 为例）
 
 The plist's stable update feed is:
 

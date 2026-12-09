@@ -1670,7 +1670,7 @@ impl Render for SettingsWindow {
                 cx.listener(|settings, _: &CloseWindow, window, cx| settings.close(window, cx)),
             )
             .on_action(cx.listener(|settings, _: &crate::ReturnLocal, _, cx| {
-                TerminalApp::show_main(settings.owner.clone(), cx);
+                TerminalApp::show_main(settings.owner.clone(), None, cx);
             }))
             .on_action(
                 cx.listener(|settings, _: &crate::OpenHerdrWindow, window, cx| {

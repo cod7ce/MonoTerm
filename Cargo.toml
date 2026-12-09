@@ -1,6 +1,6 @@
 [package]
 name = "monoterm"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 publish = false
 repository = "https://github.com/cod7ce/MonoTerm"
@@ -19,6 +19,8 @@ exclude = [
 live-herdr-tests = []
 
 [dependencies]
+async-channel = "2"
+url = "2"
 gpui = { path = "vendor/zed/crates/gpui", features = ["runtime_shaders"] }
 gpui_ghostty_terminal = { path = "vendor/gpui-ghostty/crates/gpui_ghostty_terminal" }
 portable-pty = "0.9"
