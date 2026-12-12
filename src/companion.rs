@@ -9,6 +9,7 @@ use crate::{
     layout::Tab,
     process_monitor,
     session::Session,
+    session_limits::{MAX_TABS, MAX_TOTAL_PANES, TAB_LIMIT_NOTICE},
 };
 use gpui::{
     Context, TitlebarOptions, Window, WindowBackgroundAppearance, WindowOptions, point, prelude::*,
@@ -215,8 +216,8 @@ impl TerminalApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.tabs.len() >= 12 || self.sessions.len() >= 48 {
-            let message = "Limit reached: 12 tabs / 48 panes.";
+        if self.tabs.len() >= MAX_TABS || self.sessions.len() >= MAX_TOTAL_PANES {
+            let message = TAB_LIMIT_NOTICE;
             if self.notice.as_deref() != Some(message) {
                 self.notice = Some(message.into());
                 cx.notify();

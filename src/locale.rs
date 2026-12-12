@@ -500,9 +500,9 @@ fn chinese(english: &str) -> Option<&'static str> {
         "{} tabs · {} panes" => "{} 个标签页 · {} 个窗格",
         "No session" => "无会话",
         "Starting…" => "正在启动…",
-        "Limit reached: 12 tabs / 48 panes." => "已达上限：12 个标签页／48 个窗格。",
-        "Limit reached: 8 panes per tab / 48 panes total." => {
-            "已达上限：每个标签页 8 个窗格／共 48 个窗格。"
+        crate::session_limits::TAB_LIMIT_NOTICE => "已达上限：100 个标签页／400 个窗格。",
+        crate::session_limits::PANE_LIMIT_NOTICE => {
+            "已达上限：每个标签页 32 个窗格／共 400 个窗格。"
         }
         "Close a tab before opening another workspace." => "请先关闭一个标签页，再打开其他工作区。",
         "Herdr agents — MonoTerm · ONES" => "Herdr 智能体 — MonoTerm · ONES",

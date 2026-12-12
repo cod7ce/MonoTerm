@@ -272,7 +272,7 @@ User-driven and automatic paths share layout manipulation but apply different fo
 
 Persist only preferences to `follow.json` under the existing MonoTerm config directory, honoring `MONOTERM_CONFIG_DIR`. Defaults: integration disabled, source default, exit policy close-unused. Do not persist PID associations, active shell state, connection epochs or manual-close suppression across application restarts. Runtime pin state can remain session-only.
 
-Retain current limits: 12 tabs, 8 panes per tab, 48 panes total. On a follow creation that reaches a limit, preserve existing terminals and report capacity. Do not evict, reuse a manual tab, repeatedly retry a failed spawn, or kill a background association to make room.
+跟随模式与手动创建共用本地工作区的上限：100 个标签页，每个标签页 32 个窗格，工作区合计 400 个窗格。创建操作触及上限时，保留已有终端并提示容量已满；不驱逐或复用手动创建的标签页，不反复重试失败的启动，也不终止后台关联来腾出空间。
 
 ## 10. Implementation sequence and acceptance
 

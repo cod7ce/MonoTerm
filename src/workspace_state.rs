@@ -1,3 +1,4 @@
+use crate::session_limits::{MAX_PANES_PER_TAB, MAX_TABS, MAX_TOTAL_PANES};
 use crate::{Session, TerminalApp, appearance, layout::Tab};
 use gpui::{Context, Window};
 use serde::{Deserialize, Serialize};
@@ -89,18 +90,18 @@ impl TerminalApp {
         let mut items = groups.clone();
         let mut panes = HashSet::new();
         if snapshot.next_id >= usize::MAX / 2
-            || snapshot.tabs.len() > 12
+            || snapshot.tabs.len() > MAX_TABS
             || !snapshot.tabs.iter().all(|tab| {
                 tab.id < snapshot.next_id
                     && items.insert(tab.id)
                     && tab.layout.contains(tab.active_pane)
-                    && tab.pane_count() <= 8
+                    && tab.pane_count() <= MAX_PANES_PER_TAB
                     && tab
                         .pane_ids()
                         .into_iter()
                         .all(|id| id < snapshot.next_id && panes.insert(id))
             })
-            || panes.len() > 48
+            || panes.len() > MAX_TOTAL_PANES
         {
             eprintln!("Invalid terminal workspace");
             return;

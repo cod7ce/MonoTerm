@@ -16,6 +16,7 @@ mod pane_editor;
 mod process_monitor;
 mod pty;
 mod session;
+mod session_limits;
 mod settings;
 mod shell_surface;
 mod tab_editor;
@@ -43,6 +44,9 @@ use gpui::{
 use gpui_ghostty_terminal::view::{Copy, Paste, SelectAll};
 use layout::{Axis, Layout, Tab};
 use session::Session;
+use session_limits::{
+    MAX_PANES_PER_TAB, MAX_TABS, MAX_TOTAL_PANES, PANE_LIMIT_NOTICE, TAB_LIMIT_NOTICE,
+};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -401,8 +405,8 @@ impl TerminalApp {
                 if group.is_some_and(|id| !self.groups.iter().any(|g| g.id == id)) {
                     return Reply::failure("Unknown group ID");
                 }
-                if self.tabs.len() >= 12 || self.sessions.len() >= 48 {
-                    return Reply::failure("Limit reached: 12 tabs / 48 panes.");
+                if self.tabs.len() >= MAX_TABS || self.sessions.len() >= MAX_TOTAL_PANES {
+                    return Reply::failure(TAB_LIMIT_NOTICE);
                 }
                 let appearance = match control::appearance(title, icon) {
                     Ok(value) => value,
@@ -628,11 +632,11 @@ impl TerminalApp {
     }
 
     fn new_session_in(&mut self, directory: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tabs.len() >= 12 || self.sessions.len() >= 48 {
+        if self.tabs.len() >= MAX_TABS || self.sessions.len() >= MAX_TOTAL_PANES {
             if let Some(session) = self.active_session() {
                 session.focus(window, cx);
             }
-            self.notice = Some("Limit reached: 12 tabs / 48 panes.".into());
+            self.notice = Some(TAB_LIMIT_NOTICE.into());
             cx.notify();
             return;
         }
@@ -714,8 +718,8 @@ impl TerminalApp {
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return;
         };
-        if tab.pane_count() >= 8 || self.sessions.len() >= 48 {
-            self.notice = Some("Limit reached: 8 panes per tab / 48 panes total.".into());
+        if tab.pane_count() >= MAX_PANES_PER_TAB || self.sessions.len() >= MAX_TOTAL_PANES {
+            self.notice = Some(PANE_LIMIT_NOTICE.into());
             cx.notify();
             return;
         }

@@ -82,7 +82,7 @@ The mouse wheel scrolls the pane under the pointer in either window; its magnitu
 
 Double-click or right-click a pane's title to rename that pane in either window. Edit → Rename pane also works when the title is hidden. Pane names are independent of tab names; leaving the field blank restores the automatic name. Local pane names last for the current session; Herdr names are stored by its daemon. Drag a divider to adjust split proportions in either window. Herdr coalesces motion while waiting for acknowledgements and stops the drag if its tab, pane tree, popup state or window geometry changes.
 
-Local limits are 12 tabs, 8 panes per tab and 48 panes total. Closing a pane terminates its shell; closing a tab terminates all its panes. Tabs and pane layouts are not restored after quitting. Preferences are stored under `~/Library/Application Support/MonoTerm/`; `MONOTERM_CONFIG_DIR` selects an isolated test directory.
+本地工作区最多可打开 100 个标签页，每个标签页最多 32 个窗格，工作区合计最多 400 个窗格。关闭窗格会终止其 shell，关闭标签页会终止其中的所有窗格。重新启动应用时会恢复已保存的标签页和窗格布局。偏好设置保存在 `~/Library/Application Support/MonoTerm/`；可通过 `MONOTERM_CONFIG_DIR` 指定隔离的测试目录。
 
 “设置 → 终端 → 历史记录行数”可以配置本地终端的回滚历史，默认 10000 行，设为 0 时不限制。点击“应用”或在输入框中按回车后立即生效，并保存到 `terminal.json`；现有窗格、新建窗格和重启后的本地终端均使用该设置。Ghostty 按内存页回收历史，因此实际保留行数会在设定值附近浮动；减小上限时，较早的历史可能立即被移除。Herdr 历史上限由其守护进程管理。
 
